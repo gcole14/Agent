@@ -150,12 +150,7 @@ impl Renderer {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.98,
-                            g: 0.97,
-                            b: 0.94,
-                            a: 1.,
-                        }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -410,6 +405,9 @@ impl ApplicationHandler for App {
                     ..
                 } if v.matches_key(&key.physical_key, &key.logical_key) => {
                     if !key.repeat && (!*is_synthetic || key.state == ElementState::Released) {
+                        if key.state == ElementState::Pressed {
+                            panel.open = true;
+                        }
                         v.shortcut(key.state == ElementState::Pressed);
                     }
                     return;
@@ -426,10 +424,13 @@ impl ApplicationHandler for App {
             return;
         }
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
-            && !panel.assistant.visible
+            && (!panel.assistant.visible || panel.assistant.voice.is_some())
             && key.physical_key == PhysicalKey::Code(KeyCode::Tab)
         {
             if key.state == ElementState::Pressed && !key.repeat {
+                if let Some(v) = &mut panel.assistant.voice {
+                    v.blur();
+                }
                 panel.open = !panel.open;
             }
             return;

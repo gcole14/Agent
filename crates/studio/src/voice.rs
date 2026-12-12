@@ -441,7 +441,7 @@ impl Voice {
                 .map(String::as_str)
                 .unwrap_or("Check managed worker");
             ui.checkbox(&mut clip, "Use local reference clip");
-            ui.small(format!("{}.wav  /  {status}", PROFILES[selected]));
+            ui.small(format!("{}  /  {status}", PROFILES[selected]));
         }
         if selected != self.theme() || clip != self.profiles.clip {
             self.select_profile(selected, clip);
@@ -454,7 +454,7 @@ impl Voice {
                 .is_some_and(|s| s == "Ready");
         if !available {
             ui.colored_label(
-                egui::Color32::DARK_RED,
+                egui::Color32::LIGHT_RED,
                 "Clip unavailable. Uncheck to use built-in speech.",
             );
         }

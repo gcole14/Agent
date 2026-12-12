@@ -73,7 +73,7 @@ pub struct Panel {
 impl Panel {
     pub fn new(w: &Window) -> Self {
         let ctx = egui::Context::default();
-        ctx.set_visuals(egui::Visuals::light());
+        ctx.set_visuals(egui::Visuals::dark());
         Self {
             assistant: crate::assistant::Assistant::new(false, false),
             state: egui_winit::State::new(ctx, egui::ViewportId::ROOT, w, None, None, None),
@@ -118,7 +118,9 @@ impl Panel {
         let ctx = self.state.egui_ctx().clone();
         let out = ctx.run(input, |ctx| {
             if self.assistant.visible {
-                self.assistant.show(ctx);
+                if self.open || self.assistant.voice.is_none() {
+                    self.assistant.show(ctx);
+                }
                 return;
             }
             if !self.open {

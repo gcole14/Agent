@@ -25,6 +25,10 @@ async def session(app, verify):
                 [str(Path("local/voice-env/Scripts/python.exe").resolve()), "-B", "voice/probe.py"],
                 ["cargo", "test", "-p", "studio", "local_voice_contract", "--", "--ignored"],
             ] if verify else [[str(Path("target/release/studio.exe").resolve()), "--voice"]]
+            if "--studio-smoke" in sys.argv:
+                commands[0].append("--smoke")
+            if "--previews" in sys.argv:
+                commands = [[str(Path("local/voice-env/Scripts/python.exe").resolve()), "-B", "voice/previews.py"]]
             for cmd in commands:
                 child = await asyncio.create_subprocess_exec(*cmd)
                 code = await child.wait()

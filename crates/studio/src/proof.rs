@@ -11,7 +11,7 @@ fn art_proof() {
     let (pipeline, bind, buffer) = resources(&device, format, bytemuck::Zeroable::zeroed());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../captures");
     std::fs::create_dir_all(&dir).unwrap();
-    let mut sheet = vec![255u8; 5 * 192 * 3 * 240 * 4];
+    let mut sheet = [0u8, 0, 0, 255].repeat(5 * 192 * 3 * 240);
     for (width, height, count) in [
         (192, 240, 13),
         (320, 400, 2),
@@ -93,12 +93,7 @@ fn art_proof() {
                         view: &view,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: 0.98,
-                                g: 0.97,
-                                b: 0.94,
-                                a: 1.,
-                            }),
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                             store: wgpu::StoreOp::Store,
                         },
                     })],
@@ -144,7 +139,7 @@ fn art_proof() {
             }
             let mut ink = 0;
             for (index, rgba) in pixels.as_chunks::<4>().0.iter().enumerate() {
-                if rgba[..3].iter().any(|&c| c < 240) {
+                if rgba[..3] != [0, 0, 0] {
                     ink += 1;
                     let x = index as u32 % width;
                     let y = index as u32 / width;

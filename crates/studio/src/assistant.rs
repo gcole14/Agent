@@ -112,7 +112,7 @@ impl Assistant {
     }
     pub fn show(&mut self, ctx: &egui::Context) {
         let screen = ctx.screen_rect();
-        let fill = egui::Color32::from_rgb(245, 247, 251);
+        let fill = egui::Color32::from_rgb(13, 16, 22);
         let frame = egui::Frame::new().fill(fill).inner_margin(16.);
         if screen.width() > 680. {
             egui::SidePanel::right("task")
@@ -141,7 +141,7 @@ impl Assistant {
         let phase = self.script.view.phase;
         let run = self.script.view.run;
         let busy = self.script.busy();
-        let accent = Color32::from_rgb(55, 73, 167);
+        let accent = Color32::from_rgb(121, 211, 248);
         ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
         ui.horizontal(|ui| {
             ui.label(RichText::new("OFFLINE DEMO").strong().color(accent));

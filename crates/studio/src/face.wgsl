@@ -113,5 +113,5 @@ fn field(p:vec2f)->f32 {return exp(-dot(p,p));}
  c=mix(c,mix(vec3f(1.),vec3f(1.,0.68,0.40),u.theme.y),select(0.,cover,on_head));
  c+=0.105*u.pad.y*vec3f(1.,0.66,0.42);
  let mask=1.-smoothstep(-px,px,min((d-1.)*0.4,neck));
- return vec4f(mix(vec3f(0.995),c,mask),1.);
+ return vec4f(mix(vec3f(0.),c,mask),1.);
 }
