@@ -1,4 +1,6 @@
 //! Deterministic presentation state. Never grants authority to execute an action.
+pub mod script;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Expression {
     #[default]

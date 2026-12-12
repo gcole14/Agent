@@ -61,6 +61,7 @@ fn store(path: &Path, save: Option<Preset>) -> Result<Option<Preset>, String> {
 }
 type Reply = Result<Option<Preset>, String>;
 pub struct Panel {
+    pub assistant: crate::assistant::Assistant,
     pub state: egui_winit::State,
     pub settings: Preset,
     pub open: bool,
@@ -74,6 +75,7 @@ impl Panel {
         let ctx = egui::Context::default();
         ctx.set_visuals(egui::Visuals::light());
         Self {
+            assistant: crate::assistant::Assistant::new(false, false),
             state: egui_winit::State::new(ctx, egui::ViewportId::ROOT, w, None, None, None),
             settings: Preset::default(),
             open: true,
@@ -111,9 +113,14 @@ impl Panel {
                 }
             }
         }
+        self.assistant.update();
         let input = self.state.take_egui_input(w);
         let ctx = self.state.egui_ctx().clone();
         let out = ctx.run(input, |ctx| {
+            if self.assistant.visible {
+                self.assistant.show(ctx);
+                return;
+            }
             if !self.open {
                 return;
             }
@@ -125,6 +132,9 @@ impl Panel {
                 .max_height((ctx.screen_rect().height() - 85.).max(80.))
                 .show(ctx, |ui| {
                     ui.set_width(234.);
+                    if ui.button("Try assistant demo (F2)").clicked() {
+                        self.assistant.toggle();
+                    }
                     ui.label("EXPRESSION");
                     egui::ComboBox::from_id_salt("pose")
                         .width(224.)

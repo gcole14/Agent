@@ -10,6 +10,14 @@ Run `cargo test --workspace` from the repository root. The initial workspace con
 
 Working name and package names are provisional. The two user-supplied images in assets/references are local art direction. Exclude them from distributed binaries. Keep personal data in local/ during development.
 
+## Offline assistant demo
+
+Run `cargo run -p studio -- --demo` or press F2 in the studio. Type a project note and press Enter or Prepare draft. The character thinks for 15 seconds while the window continues drawing. Review the exact draft and approve a silent speech preview or decline. Stop cancels the current run, including during the preview. To try a failed run, check Simulate a failure before submitting. F2 returns to the studio once the run ends.
+
+Notes and Companion are scripted app and project labels. Text stays in memory. There is no file creation, live app inspection, voice output, external tool or language model in this demo. Approval waits until you choose, stop, or close the session.
+
+For a bounded diagnostic, `cargo run -p studio -- --demo-smoke` uses a fixed sample and automatically accepts only the simulated review after one second. It checks redraw continuity, the silent speech phase and completion. The interactive demo never auto-approves.
+
 ## Character studio
 
 Launch with `cargo run -p studio` at the repository root. The floating panel can be dragged aside. Press Tab for an unobstructed view and Tab again to tune.

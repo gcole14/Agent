@@ -1,3 +1,4 @@
+mod assistant;
 mod pacing;
 mod placement;
 use pacing::{Benchmark, Mode};
@@ -106,6 +107,7 @@ impl Renderer {
     }
     fn draw(
         &mut self,
+        viewport: Option<egui::Rect>,
         ctx: &egui::Context,
         out: egui::FullOutput,
         u: Uniform,
@@ -144,6 +146,16 @@ impl Renderer {
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
+            if let Some(rect) = viewport {
+                pass.set_viewport(
+                    0.,
+                    0.,
+                    (rect.width() * out.pixels_per_point).clamp(1., self.config.width as f32),
+                    (rect.height() * out.pixels_per_point).clamp(1., self.config.height as f32),
+                    0.,
+                    1.,
+                );
+            }
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind, &[]);
             pass.draw(0..3, 0..1);
@@ -204,6 +216,7 @@ fn blend(weights: &mut [f32; 12], pose: usize, dt: f32) {
     }
 }
 struct App {
+    demo_smoke: bool,
     placement: Option<placement::Placement>,
     active: Instant,
     refresh_mhz: u32,
@@ -228,15 +241,17 @@ struct App {
 }
 impl App {
     fn new(smoke: bool) -> Self {
+        let demo_smoke = std::env::args().any(|a| a == "--demo-smoke");
         let bench = std::env::args().any(|a| a == "--benchmark");
         Self {
+            demo_smoke,
             active: Instant::now(),
             refresh_mhz: 60000,
             check_at: Instant::now(),
             occluded: false,
             benchmark: None,
             bench,
-            placement: (!bench && !smoke).then(placement::Placement::load),
+            placement: (!bench && !smoke && !demo_smoke).then(placement::Placement::load),
             window: None,
             renderer: None,
             clock: 0.,
@@ -255,7 +270,7 @@ impl App {
     fn title(&self) {
         if let Some(w) = &self.window {
             w.set_title(&format!(
-                "Companion Studio - {} | Tab controls | Arrows cycle | R reset | F11 fullscreen | Esc exit",
+                "Companion Studio - {} | F2 demo | Tab controls | R reset | F11 fullscreen | Esc exit",
                 name(EXPRESSIONS[self.pose])
             ))
         }
@@ -295,6 +310,10 @@ impl ApplicationHandler for App {
             Ok(r) => {
                 self.renderer = Some(r);
                 self.panel = Some(panel::Panel::new(&w));
+                if self.demo_smoke || std::env::args().any(|a| a == "--demo") {
+                    self.panel.as_mut().unwrap().assistant =
+                        assistant::Assistant::new(true, self.demo_smoke);
+                }
                 if self.bench {
                     self.benchmark = Some(Benchmark::new(&w));
                     self.panel.as_mut().unwrap().open = false;
@@ -345,6 +364,15 @@ impl ApplicationHandler for App {
         }
         let panel = self.panel.as_mut().unwrap();
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.physical_key == PhysicalKey::Code(KeyCode::F2)
+        {
+            if key.state == ElementState::Pressed && !key.repeat && !self.demo_smoke {
+                panel.assistant.toggle();
+            }
+            return;
+        }
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && !panel.assistant.visible
             && key.physical_key == PhysicalKey::Code(KeyCode::Tab)
         {
             if key.state == ElementState::Pressed && !key.repeat {
@@ -355,7 +383,7 @@ impl ApplicationHandler for App {
         let response = panel
             .state
             .on_window_event(self.window.as_ref().unwrap(), &event);
-        if panel.open
+        if (panel.open || panel.assistant.visible)
             && response.consumed
             && matches!(
                 event,
@@ -398,6 +426,9 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(c) => c,
                     _ => return,
                 };
+                if panel.assistant.visible && !matches!(code, KeyCode::Escape | KeyCode::F11) {
+                    return;
+                }
                 match code {
                     KeyCode::KeyQ if !event.repeat => panel.quiet = !panel.quiet,
                     KeyCode::Escape => {
@@ -456,7 +487,12 @@ impl ApplicationHandler for App {
                 let size = self.window.as_ref().unwrap().inner_size();
                 let output = panel.ui(self.window.as_ref().unwrap());
                 let ctx = panel.state.egui_ctx().clone();
+                let viewport = panel.assistant.viewport;
+                let done = panel.assistant.finished;
                 let mut settings = panel.settings;
+                if let Some(index) = panel.assistant.pose() {
+                    settings.pose = index;
+                }
                 settings.reduced |= panel.quiet
                     || self
                         .benchmark
@@ -481,7 +517,14 @@ impl ApplicationHandler for App {
                 self.gaze[1] += (target[1] - self.gaze[1]) * alpha;
                 blend(&mut self.weights, self.pose, dt);
                 let u = Uniform {
-                    size: [size.width as f32, size.height as f32],
+                    size: viewport
+                        .map(|r| {
+                            [
+                                r.width().max(1.) * output.pixels_per_point,
+                                r.height().max(1.) * output.pixels_per_point,
+                            ]
+                        })
+                        .unwrap_or([size.width as f32, size.height as f32]),
                     time: if settings.reduced { 1. } else { self.clock },
                     yaw: self.gaze[0] * 0.24 * settings.knobs[6],
                     weights: self.weights,
@@ -490,7 +533,7 @@ impl ApplicationHandler for App {
                     knobs: settings.knobs,
                 };
                 if let Some(r) = &mut self.renderer
-                    && let Err(e) = r.draw(&ctx, output, u)
+                    && let Err(e) = r.draw(viewport, &ctx, output, u)
                 {
                     self.error = Some(e);
                     el.exit();
@@ -500,6 +543,9 @@ impl ApplicationHandler for App {
                     bench.frame(self.last);
                 }
                 self.frames += 1;
+                if done {
+                    el.exit();
+                }
                 if self.smoke && self.frames == 20 {
                     self.panel.as_mut().unwrap().settings.pose = 11;
                 }
@@ -567,6 +613,10 @@ fn main() {
     if let Some(e) = app.error {
         eprintln!("Studio failed: {e}");
         std::process::exit(1)
+    }
+    if app.demo_smoke && !app.panel.as_ref().is_some_and(|p| p.assistant.finished) {
+        eprintln!("Demo smoke ended early");
+        std::process::exit(1);
     }
     if smoke && app.frames < 40 {
         eprintln!("GPU smoke stopped after {} frames", app.frames);
