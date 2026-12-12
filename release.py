@@ -3,8 +3,10 @@
     python release.py 0.2.0 --notes "Faster startup"            # build, verify, commit and tag
     python release.py 0.2.0 --notes "Faster startup" --publish  # ...and upload to GitHub Releases
 
-Installed copies check https://github.com/<repo>/releases/latest/download/latest.json, where
-<repo> comes from release.json. Publishing needs the GitHub CLI (gh) signed in with write access.
+Each release carries Agent-Setup-<version>.exe for new users (built with Inno Setup 6, including the
+voice clips unless --no-voices) plus the update ZIP and latest.json that installed copies read from
+https://github.com/<repo>/releases/latest/download/latest.json, where <repo> comes from release.json.
+Publishing needs the GitHub CLI (gh) signed in with write access, and a public repository.
 """
 import argparse
 import hashlib
@@ -16,7 +18,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root / "voice"))
-from package_windows import update_archive  # noqa: E402
+from package_windows import installer, update_archive  # noqa: E402
 
 CARGO = root / "Cargo.toml"
 VERSION = re.compile(r'(\[workspace\.package\][^\[]*?\nversion = ")([^"]+)(")', re.S)
@@ -47,6 +49,7 @@ def main():
     parser.add_argument("--publish", action="store_true", help="push and upload the GitHub release")
     parser.add_argument("--skip-checks", action="store_true", help="skip fmt, tests and clippy")
     parser.add_argument("--allow-dirty", action="store_true", help="release with uncommitted changes")
+    parser.add_argument("--no-voices", action="store_true", help="leave the voice clips out of the installer")
     args = parser.parse_args()
 
     notes = args.notes_file.read_text(encoding="utf-8") if args.notes_file else args.notes
@@ -86,12 +89,14 @@ def main():
         "sha256": digest,
     }, indent=2) + "\n", encoding="utf-8")
     print(f"\nBuilt {archive} ({archive.stat().st_size / 1e6:.1f} MB, sha256 {digest})")
+    setup = installer(voices=not args.no_voices, out=out)
+    print(f"Built {setup} ({setup.stat().st_size / 1e6:.1f} MB)")
 
     run("git", "add", "Cargo.toml", "Cargo.lock")
     run("git", "commit", "-m", f"Release {tag}")
     run("git", "tag", "-a", tag, "-m", f"Agent {new}")
 
-    upload = ["gh", "release", "create", tag, str(archive), str(feed), "--repo", repo,
+    upload = ["gh", "release", "create", tag, str(setup), str(archive), str(feed), "--repo", repo,
               "--title", f"Agent {new}", "--notes", notes.strip() or f"Agent {new}"]
     if not args.publish:
         print("\nNot published. To publish, run:\n  " + subprocess.list2cmdline(upload))

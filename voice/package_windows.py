@@ -1,5 +1,14 @@
-"""Create the private Windows kit and the public app-only update archive."""
+"""Create the Windows installer, the private kit and the app-only update archive.
+
+    python voice/package_windows.py              # private ZIP kit with voices
+    python voice/package_windows.py --installer  # Agent-Setup-<version>.exe (needs Inno Setup 6)
+    python voice/package_windows.py --installer --no-voices
+"""
+import os
+import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -11,9 +20,10 @@ app += ["voice/" + name for name in (
     "requirements.txt", "cuda.lock", "models.lock")]
 # Allo Clean is embedded in agent.exe; the SIL OFL asks for its license to travel with it.
 LICENSES = {"licenses/AlloClean-OFL.txt": "crates/launcher/assets/fonts/OFL.txt"}
-files = list(app)
+VOICES = []
 for name in ("jarvis", "ultron", "cowboy"):
-    files += [f"local/voices/{name}.mp3", f"local/previews/{name}.wav"]
+    VOICES += [f"local/voices/{name}.mp3", f"local/previews/{name}.wav"]
+files = app + VOICES
 
 
 def update_archive(path: Path) -> Path:
@@ -37,5 +47,49 @@ def kit(path: Path = root / "local/Agent-Windows-private.zip") -> Path:
     return path
 
 
+def version() -> str:
+    cargo = (root / "Cargo.toml").read_text(encoding="utf-8")
+    return re.search(r'\[workspace\.package\][^\[]*?\nversion = "([^"]+)"', cargo, re.S).group(1)
+
+
+def iscc() -> Path:
+    candidates = [shutil.which("ISCC.exe")]
+    for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+        if base:
+            candidates.append(str(Path(base) / "Programs/Inno Setup 6/ISCC.exe"))
+            candidates.append(str(Path(base) / "Inno Setup 6/ISCC.exe"))
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    sys.exit("Inno Setup 6 is required: winget install JRSoftware.InnoSetup")
+
+
+def installer(voices: bool = True, out: Path = root / "local/installer") -> Path:
+    """Stage the app (plus uv and optionally the voice clips) and compile Agent-Setup-<version>.exe."""
+    stage = out / "stage"
+    shutil.rmtree(stage, ignore_errors=True)
+    copies = {f"app/{item}": item for item in app}
+    copies.update({f"app/{name}": source for name, source in LICENSES.items()})
+    if voices:
+        copies.update({f"voices/{item}": item for item in VOICES})
+    for dest, source in copies.items():
+        target = stage / dest
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / source, target)
+    uv = shutil.which("uv.exe") or sys.exit("uv is required: winget install astral-sh.uv")
+    shutil.copy2(uv, stage / "app/uv.exe")
+    current = version()
+    command = [str(iscc()), "/Qp", f"/DAppVersion={current}", f"/DRoot={root}",
+               f"/DStageDir={stage}", f"/DOutputDir={out}"]
+    if voices:
+        command.append("/DWithVoices")
+    subprocess.run(command + [str(root / "installer/agent.iss")], check=True)
+    shutil.rmtree(stage, ignore_errors=True)
+    return out / f"Agent-Setup-{current}.exe"
+
+
 if __name__ == "__main__":
-    print(kit())
+    if "--installer" in sys.argv:
+        print(installer(voices="--no-voices" not in sys.argv))
+    else:
+        print(kit())
