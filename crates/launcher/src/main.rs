@@ -8,13 +8,20 @@ use gpui_component::{
 };
 use session::{Action, Settings};
 use std::{sync::Arc, time::Duration};
+use voice_settings::{Binding, clean_name};
 
 const NAMES: [&str; 3] = ["JARVIS", "Ultron", "Cowboy"];
 const TINT: [u32; 3] = [0x88ddff, 0xff987d, 0xc4ec98];
+const ROLES: [&str; 2] = ["Thinking model", "Decision model"];
+const KEY_LABELS: [&str; 2] = ["Thinking API key", "Decision API key"];
+
 const MUTED: u32 = 0x9da9bc;
 struct Launcher {
     prefs: Settings,
     keys: [Entity<InputState>; 2],
+    name: Entity<InputState>,
+    provider_fields: [[Entity<InputState>; 2]; 2],
+    shortcuts: [Entity<InputState>; 2],
     art: [Arc<Image>; 3],
     busy: bool,
     status: String,
@@ -39,11 +46,25 @@ impl Launcher {
             include_bytes!("../assets/ultron.png"),
             include_bytes!("../assets/cowboy.png"),
         ];
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Optional")
+                .default_value(prefs.name.clone())
+        });
+        let shortcuts = [&prefs.primary_shortcut, &prefs.alternate_shortcut]
+            .map(|binding| cx.new(|cx| InputState::new(window, cx).default_value(binding.clone())));
+        let provider_fields = [&prefs.thinking, &prefs.decision].map(|provider| {
+            [&provider.endpoint, &provider.model]
+                .map(|value| cx.new(|cx| InputState::new(window, cx).default_value(value.clone())))
+        });
         Self {
             prefs,
+            provider_fields,
+            name,
+            shortcuts,
             keys: [
-                field("DeepSeek API key", window, cx),
-                field("Jev API key", window, cx),
+                field(KEY_LABELS[0], window, cx),
+                field(KEY_LABELS[1], window, cx),
             ],
             art: bytes.map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b.to_vec()))),
             busy: false,
@@ -54,11 +75,50 @@ impl Launcher {
         if self.busy {
             return;
         }
+        if matches!(action, Action::Save | Action::Assistant | Action::Studio) {
+            let [primary, alternate] = self
+                .shortcuts
+                .each_ref()
+                .map(|input| input.read(cx).value().parse::<Binding>());
+            let bindings = match (primary, alternate) {
+                (Ok(primary), Ok(alternate)) if primary != alternate => Ok([primary, alternate]),
+                (Ok(_), Ok(_)) => Err("Choose two different recording shortcuts.".into()),
+                (Err(err), _) => Err(format!("Primary shortcut. {err}")),
+                (_, Err(err)) => Err(format!("Alternate shortcut. {err}")),
+            };
+            match bindings {
+                Ok([primary, alternate]) => {
+                    self.prefs.name = clean_name(&self.name.read(cx).value());
+                    self.prefs.primary_shortcut = primary.to_string();
+                    self.prefs.alternate_shortcut = alternate.to_string();
+                }
+                Err(err) => {
+                    self.status = err;
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        if matches!(action, Action::Save | Action::Assistant | Action::Studio) {
+            for (i, [endpoint, model]) in self.provider_fields.iter().enumerate() {
+                let provider =
+                    session::provider(&endpoint.read(cx).value(), &model.read(cx).value(), i == 1);
+                match provider {
+                    Ok(provider) if i == 0 => self.prefs.thinking = provider,
+                    Ok(provider) => self.prefs.decision = provider,
+                    Err(err) => {
+                        self.status = format!("{}. {err}", ROLES[i]);
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        }
         let mut keys = [String::new(), String::new()];
         if matches!(action, Action::Assistant | Action::Save) {
             for (i, key) in self.keys.iter_mut().enumerate() {
                 keys[i] = key.read(cx).value().to_string();
-                *key = field(["DeepSeek API key", "Jev API key"][i], window, cx);
+                *key = field(KEY_LABELS[i], window, cx);
             }
         }
         self.busy = true;
@@ -227,13 +287,26 @@ impl Render for Launcher {
             )))
             .child(
                 column()
-                    .child(caption("Record while the assistant is focused"))
-                    .child(self.choices(
-                        "keys",
-                        &["Ctrl+Space", "F8", "F9", "F10"],
-                        self.prefs.shortcut,
-                        |p, i| p.shortcut = i,
-                        cx,
+                    .child(caption(
+                        "Recording shortcuts work while the assistant is focused",
+                    ))
+                    .child(
+                        row()
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .child(caption("Primary shortcut"))
+                                    .child(Input::new(&self.shortcuts[0]).disabled(self.busy)),
+                            )
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .child(caption("Alternate shortcut"))
+                                    .child(Input::new(&self.shortcuts[1]).disabled(self.busy)),
+                            ),
+                    )
+                    .child(caption(
+                        "Enter a shortcut like Ctrl+Space, Ctrl+Shift+R or F8.",
                     ))
                     .child(self.choices(
                         "mode",
@@ -245,10 +318,48 @@ impl Render for Launcher {
             )
             .child(
                 column()
-                    .child(caption("Save keys to Windows  /  Blank keeps saved keys"))
-                    .child(Input::new(&self.keys[0]))
-                    .child(Input::new(&self.keys[1])),
+                    .child(caption("Your name"))
+                    .child(Input::new(&self.name).disabled(self.busy))
+                    .child(caption("API keys are saved in Windows Credential Manager.")),
             )
+            .children(ROLES.into_iter().enumerate().map(|(i, role)| {
+                let [endpoint, model] = &self.provider_fields[i];
+                column()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x171c24))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(role))
+                    .child(caption(if i == 0 {
+                        "Answers your questions"
+                    } else {
+                        "Chooses an expression when enabled in Studio"
+                    }))
+                    .child(caption("API endpoint"))
+                    .child(Input::new(endpoint).disabled(self.busy))
+                    .child(
+                        row()
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .child(caption("Model ID"))
+                                    .child(Input::new(model).disabled(self.busy)),
+                            )
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .child(caption("API key"))
+                                    .child(Input::new(&self.keys[i]).disabled(self.busy)),
+                            ),
+                    )
+            }));
+        let footer = column()
+            .px_6()
+            .py_3()
+            .border_t_1()
+            .border_color(rgb(0x222a36))
+            .child(caption(
+                "Leave API keys blank to keep saved keys for the current endpoint.",
+            ))
             .child(
                 row()
                     .gap_2()
@@ -275,18 +386,25 @@ impl Render for Launcher {
             .text_size(px(14.))
             .text_color(rgb(0xeff3fa))
             .child(profile)
-            .child(controls)
+            .child(
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(controls.h_full().min_h_0())
+                    .child(footer),
+            )
     }
 }
 
 fn main() {
-    let prefs = Settings::load(&session::root());
+    let prefs = session::load(&session::root());
     let check = std::env::args().any(|a| a == "--check");
     let session_check = std::env::args().any(|a| a == "--check-session");
     Application::new().run(move |cx| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
-        let bounds = Bounds::centered(None, size(px(780.), px(580.)), cx);
+        let bounds = Bounds::centered(None, size(px(800.), px(650.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

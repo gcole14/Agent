@@ -396,19 +396,14 @@ impl ApplicationHandler for App {
             match &event {
                 WindowEvent::Focused(false) | WindowEvent::Occluded(true) => v.blur(),
                 WindowEvent::CloseRequested => v.stop(),
-                WindowEvent::ModifiersChanged(modifiers) => {
-                    v.modifiers(modifiers.state().control_key())
-                }
+                WindowEvent::ModifiersChanged(modifiers) => v.modifiers(modifiers.state()),
                 WindowEvent::KeyboardInput {
                     event: key,
                     is_synthetic,
                     ..
-                } if v.matches_key(&key.physical_key, &key.logical_key) => {
-                    if !key.repeat && (!*is_synthetic || key.state == ElementState::Released) {
-                        if key.state == ElementState::Pressed {
-                            panel.open = true;
-                        }
-                        v.shortcut(key.state == ElementState::Pressed);
+                } if v.shortcut_key(key, *is_synthetic) => {
+                    if key.state == ElementState::Pressed {
+                        panel.open = true;
                     }
                     return;
                 }

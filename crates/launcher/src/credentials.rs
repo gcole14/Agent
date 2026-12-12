@@ -1,7 +1,23 @@
-use std::io;
+use std::{fmt::Write, io};
 use windows_sys::Win32::{Foundation::ERROR_NOT_FOUND, Security::Credentials::*};
 
-const TARGETS: [&str; 2] = ["Companion/DeepSeek", "Companion/Jev"];
+use voice_settings::{DEEPSEEK_ENDPOINT, JEV_ENDPOINT};
+
+fn target(role: usize, endpoint: &str) -> String {
+    match (role, endpoint) {
+        (0, DEEPSEEK_ENDPOINT) => "Companion/DeepSeek".into(),
+        (1, JEV_ENDPOINT) => "Companion/Jev".into(),
+        (role, endpoint) => {
+            // Credential Manager target names are case insensitive. Encode the case-sensitive URL path.
+            let slot = if role == 0 { "Thinking" } else { "Decision" };
+            let mut name = format!("Companion/{slot}/");
+            for byte in endpoint.bytes() {
+                write!(name, "{byte:02x}").expect("writing to String");
+            }
+            name
+        }
+    }
+}
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
@@ -49,18 +65,18 @@ fn read(target: &str) -> io::Result<String> {
             .map_err(|_| io::Error::other("Replace the saved API key in Windows."))
     }
 }
-pub fn save(keys: &[String; 2]) -> io::Result<()> {
-    for (target, key) in TARGETS.into_iter().zip(keys) {
+pub fn save(keys: &[String; 2], endpoints: [&str; 2]) -> io::Result<()> {
+    for (role, (endpoint, key)) in endpoints.into_iter().zip(keys).enumerate() {
         if !key.trim().is_empty() {
-            write(target, key.trim())?;
+            write(&target(role, endpoint), key.trim())?;
         }
     }
     Ok(())
 }
-pub fn resolve(mut keys: [String; 2]) -> io::Result<[String; 2]> {
-    for (target, key) in TARGETS.into_iter().zip(&mut keys) {
+pub fn resolve(mut keys: [String; 2], endpoints: [&str; 2]) -> io::Result<[String; 2]> {
+    for (role, (endpoint, key)) in endpoints.into_iter().zip(&mut keys).enumerate() {
         if key.trim().is_empty() {
-            *key = read(target)?;
+            *key = read(&target(role, endpoint))?;
         }
     }
     Ok(keys)

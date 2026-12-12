@@ -6,7 +6,12 @@ use std::{
     sync::mpsc,
     thread,
 };
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use voice_settings::{Binding, Key as RecordingKey, Modifiers, Preferences};
+use winit::{
+    event::{ElementState, KeyEvent},
+    keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
+    platform::modifier_supplement::KeyEventExtModifierSupplement,
+};
 
 #[derive(Deserialize)]
 struct Reply {
@@ -116,44 +121,127 @@ impl Session {
     }
 }
 
-#[derive(Default)]
 struct Shortcut {
-    index: usize,
+    bindings: [Binding; 2],
+    active: [Option<PhysicalKey>; 2],
+    modifiers: ModifiersState,
     toggle: bool,
-    pressed: bool,
     last: String,
-    ctrl: bool,
+}
+impl Default for Shortcut {
+    fn default() -> Self {
+        let mut preferences = Preferences::default();
+        preferences.normalize();
+        Self {
+            bindings: [
+                preferences
+                    .primary_shortcut
+                    .parse()
+                    .expect("normalized binding"),
+                preferences
+                    .alternate_shortcut
+                    .parse()
+                    .expect("normalized binding"),
+            ],
+            active: [None; 2],
+            modifiers: ModifiersState::empty(),
+            toggle: false,
+            last: String::new(),
+        }
+    }
 }
 impl Shortcut {
-    fn matches(&self, physical: &PhysicalKey, logical: &Key) -> bool {
-        if self.index == 0 {
-            return (self.ctrl || self.pressed)
-                && (*physical == PhysicalKey::Code(KeyCode::Space)
-                    || *logical == Key::Named(NamedKey::Space));
-        }
-        let (code, named) = [
-            (KeyCode::F8, NamedKey::F8),
-            (KeyCode::F9, NamedKey::F9),
-            (KeyCode::F10, NamedKey::F10),
-        ][self.index - 1];
-        *physical == PhysicalKey::Code(code) || *logical == Key::Named(named)
+    fn pressed(&self) -> bool {
+        self.active.iter().any(Option::is_some)
     }
-    fn edge(&mut self, down: bool, held: bool) -> Option<bool> {
-        if self.pressed == down {
+
+    fn matches(&self, physical: PhysicalKey, logical: Key) -> Option<usize> {
+        if self.modifiers.super_key() {
             return None;
         }
-        self.pressed = down;
+        let modifiers = Modifiers {
+            ctrl: self.modifiers.control_key(),
+            alt: self.modifiers.alt_key(),
+            shift: self.modifiers.shift_key(),
+        };
+        [recording_key(logical), physical_recording_key(physical)]
+            .into_iter()
+            .flatten()
+            .find_map(|key| {
+                self.bindings
+                    .iter()
+                    .position(|binding| *binding == Binding { key, modifiers })
+            })
+    }
+
+    fn edge(&mut self, slot: usize, key: PhysicalKey, down: bool, held: bool) -> Option<bool> {
+        let was_pressed = self.pressed();
+        self.active[slot] = down.then_some(key);
         self.last = format!(
             "{} {} received",
-            ["Ctrl+Space", "F8", "F9", "F10"][self.index],
+            self.bindings[slot],
             if down { "press" } else { "release" }
         );
+        if was_pressed == self.pressed() {
+            return None;
+        }
         if self.toggle {
             down.then_some(!held)
         } else {
             Some(down)
         }
     }
+}
+
+fn recording_key(logical: Key) -> Option<RecordingKey> {
+    match logical {
+        Key::Named(NamedKey::Space) => Some(RecordingKey::Space),
+        Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_alphanumeric() => {
+            Some(RecordingKey::Character(char::from(
+                text.as_bytes()[0].to_ascii_uppercase(),
+            )))
+        }
+        _ => function_key(|_, named| logical == Key::Named(named)),
+    }
+}
+fn physical_recording_key(physical: PhysicalKey) -> Option<RecordingKey> {
+    if physical == PhysicalKey::Code(KeyCode::Space) {
+        Some(RecordingKey::Space)
+    } else {
+        function_key(|code, _| physical == PhysicalKey::Code(code))
+    }
+}
+fn function_key(matches: impl Fn(KeyCode, NamedKey) -> bool) -> Option<RecordingKey> {
+    const FUNCTIONS: [(KeyCode, NamedKey); 24] = [
+        (KeyCode::F1, NamedKey::F1),
+        (KeyCode::F2, NamedKey::F2),
+        (KeyCode::F3, NamedKey::F3),
+        (KeyCode::F4, NamedKey::F4),
+        (KeyCode::F5, NamedKey::F5),
+        (KeyCode::F6, NamedKey::F6),
+        (KeyCode::F7, NamedKey::F7),
+        (KeyCode::F8, NamedKey::F8),
+        (KeyCode::F9, NamedKey::F9),
+        (KeyCode::F10, NamedKey::F10),
+        (KeyCode::F11, NamedKey::F11),
+        (KeyCode::F12, NamedKey::F12),
+        (KeyCode::F13, NamedKey::F13),
+        (KeyCode::F14, NamedKey::F14),
+        (KeyCode::F15, NamedKey::F15),
+        (KeyCode::F16, NamedKey::F16),
+        (KeyCode::F17, NamedKey::F17),
+        (KeyCode::F18, NamedKey::F18),
+        (KeyCode::F19, NamedKey::F19),
+        (KeyCode::F20, NamedKey::F20),
+        (KeyCode::F21, NamedKey::F21),
+        (KeyCode::F22, NamedKey::F22),
+        (KeyCode::F23, NamedKey::F23),
+        (KeyCode::F24, NamedKey::F24),
+    ];
+    FUNCTIONS
+        .iter()
+        .position(|&(code, named)| matches(code, named))
+        .map(|index| RecordingKey::Function(index as u8 + 1))
 }
 #[derive(Default)]
 struct Chat {
@@ -164,13 +252,6 @@ struct Chat {
     jev: bool,
 }
 const PROFILES: [&str; 3] = ["jarvis", "ultron", "cowboy"];
-#[derive(Default, serde::Serialize, Deserialize, PartialEq)]
-struct Preferences {
-    profile: usize,
-    shortcut: usize,
-    toggle: bool,
-    output: Option<String>,
-}
 #[derive(Default)]
 struct Profiles {
     selected: usize,
@@ -181,6 +262,7 @@ pub struct Voice {
     profiles: Profiles,
     chat: Chat,
     shortcut: Shortcut,
+    preferences: Preferences,
     outputs: Vec<(i32, String)>,
     output: Option<i32>,
     session: Session,
@@ -238,6 +320,7 @@ impl Voice {
             },
             session: Session::default(),
             shortcut: Shortcut::default(),
+            preferences: Preferences::default(),
             profiles: Profiles::default(),
             outputs: Vec::new(),
             output: None,
@@ -257,29 +340,30 @@ impl Voice {
         PROFILES[self.theme()]
     }
     fn prefs(&self) -> Preferences {
-        Preferences {
-            profile: self.theme() + 1,
-            shortcut: self.shortcut.index,
-            toggle: self.shortcut.toggle,
-            output: self
-                .outputs
-                .iter()
-                .find(|(i, _)| Some(*i) == self.output)
-                .map(|(_, n)| n.trim_end_matches(" (default)").to_string()),
-        }
+        let mut prefs = self.preferences.clone();
+        prefs.profile = self.theme() + 1;
+        prefs.toggle = self.shortcut.toggle;
+        prefs.output = self
+            .outputs
+            .iter()
+            .find(|(i, _)| Some(*i) == self.output)
+            .map(|(_, n)| n.trim_end_matches(" (default)").to_string());
+        prefs
     }
-    fn restore(&mut self, p: Preferences) {
-        if p.profile > PROFILES.len() || p.shortcut > 3 {
-            return;
-        }
-        self.profiles.selected = p.profile.saturating_sub(1);
-        self.shortcut.index = p.shortcut;
+    fn restore(&mut self, mut p: Preferences) {
+        p.normalize();
+        self.profiles.selected = p.profile.min(PROFILES.len()).saturating_sub(1);
+        self.shortcut.bindings = [
+            p.primary_shortcut.parse().expect("normalized binding"),
+            p.alternate_shortcut.parse().expect("normalized binding"),
+        ];
         self.shortcut.toggle = p.toggle;
-        if let Some(name) = p.output {
+        self.preferences = p;
+        if let Some(name) = &self.preferences.output {
             self.output = self
                 .outputs
                 .iter()
-                .find(|(_, n)| n.trim_end_matches(" (default)") == name)
+                .find(|(_, n)| n.trim_end_matches(" (default)") == name.as_str())
                 .map(|(i, _)| *i);
             if self.output.is_none() {
                 self.profiles.warning = "Saved output unavailable. Using Windows default.".into();
@@ -300,39 +384,53 @@ impl Voice {
     }
     fn ask(&mut self, text: &str) {
         self.session
-            .advance(State::Working, "Waiting for DeepSeek...");
+            .advance(State::Working, "Waiting for Thinking model...");
         self.session.answer.clear();
         self.session.sources.clear();
         self.session.search_allowed = self.chat.web;
         self.chat.pending = Some((self.session.id, text.into()));
         let _=self.send.send(serde_json::json!({"id":self.session.id,"op":"ask","text":text,"profile":PROFILES[self.theme()],"voice":self.voice_name(),"output":self.output,
-        "history":self.chat.history,"aloud":self.chat.aloud,"web":self.chat.web,"jev":self.chat.jev}).to_string());
+        "name":self.preferences.name,"history":self.chat.history,"aloud":self.chat.aloud,"web":self.chat.web,"jev":self.chat.jev}).to_string());
     }
     fn check(&mut self) {
         self.session
             .advance(State::Working, "Checking local worker...");
         self.send("check", "");
     }
-    pub fn modifiers(&mut self, ctrl: bool) {
-        self.shortcut.ctrl = ctrl;
+    pub fn modifiers(&mut self, modifiers: ModifiersState) {
+        self.shortcut.modifiers = modifiers;
     }
     pub fn blur(&mut self) {
-        self.shortcut.ctrl = false;
-        self.shortcut.pressed = false;
+        self.shortcut.modifiers = ModifiersState::empty();
+        self.shortcut.active = [None; 2];
         if self.held || matches!(self.session.state, State::Opening | State::Listening) {
             self.stop();
         }
     }
-    pub fn matches_key(&self, physical: &PhysicalKey, logical: &Key) -> bool {
-        self.shortcut.matches(physical, logical)
-    }
-    pub fn shortcut(&mut self, down: bool) {
-        if let Some(record) = self.shortcut.edge(down, self.held) {
+    pub fn shortcut_key(&mut self, event: &KeyEvent, synthetic: bool) -> bool {
+        let key = event.physical_key;
+        let down = event.state == ElementState::Pressed;
+        let active = self
+            .shortcut
+            .active
+            .iter()
+            .position(|&active| active == Some(key));
+        let slot = if down {
+            active.or_else(|| self.shortcut.matches(key, event.key_without_modifiers()))
+        } else {
+            active
+        };
+        let Some(slot) = slot else { return false };
+        if !event.repeat
+            && (!down || (!synthetic && self.shortcut.active[slot].is_none()))
+            && let Some(record) = self.shortcut.edge(slot, key, down, self.held)
+        {
             self.press(record);
         }
+        true
     }
     pub fn stop(&mut self) {
-        self.shortcut.pressed = false;
+        self.shortcut.active = [None; 2];
         self.held = false;
         self.session.advance(State::Ready, "Stopped.");
         self.send("stop", "");
@@ -458,17 +556,9 @@ impl Voice {
             ui.small(&self.profiles.warning);
         }
         ui.separator();
-        ui.add_enabled_ui(!self.held && !self.shortcut.pressed, |ui| {
-            ui.horizontal(|ui| {
-                for (i, label) in ["Ctrl+Space", "F8", "F9", "F10"].iter().enumerate() {
-                    if ui
-                        .selectable_value(&mut self.shortcut.index, i, *label)
-                        .clicked()
-                    {
-                        self.shortcut.last.clear();
-                    }
-                }
-            });
+        let [primary, alternate] = self.shortcut.bindings;
+        ui.small(format!("Primary: {primary}   Alternate: {alternate}"));
+        ui.add_enabled_ui(!self.held && !self.shortcut.pressed(), |ui| {
             ui.checkbox(&mut self.shortcut.toggle, "Tap to toggle");
         });
         ui.small(if !ui.input(|i| i.focused) {
@@ -481,7 +571,7 @@ impl Voice {
         ui.label(if self.shortcut.toggle {
             "Tap once to record, again to finish. 15 s limit."
         } else {
-            "Hold the selected key while talking. 15 s limit."
+            "Hold either recording shortcut while talking. 15 s limit."
         });
         let busy = self.session.state != State::Ready;
         if self.held {
@@ -559,19 +649,23 @@ impl Voice {
             }
         });
         ui.separator();
-        ui.heading("Ask DeepSeek");
+        ui.heading("Ask Thinking model");
         ui.small(
-            "Ask sends this text and up to four previous turns to DeepSeek. Audio stays local.",
+            "Ask sends this text, your saved name and up to four previous turns to the Thinking model.",
         );
         ui.add_enabled_ui(!busy, |ui| {
             ui.checkbox(&mut self.chat.aloud, "Speak answer locally");
-            ui.checkbox(&mut self.chat.web, "Allow web search");
-            ui.checkbox(&mut self.chat.jev, "Send this prompt to Jev for expression");
+            ui.add_enabled(
+                std::env::var("COMPANION_THINKING_ENDPOINT")
+                    .map_or(true, |url| url == voice_settings::DEEPSEEK_ENDPOINT),
+                egui::Checkbox::new(&mut self.chat.web, "Allow DeepSeek web search"),
+            );
+            ui.checkbox(&mut self.chat.jev, "Use Decision model for expression");
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(
                         !text.trim().is_empty() && (available || !self.chat.aloud),
-                        egui::Button::new("Ask DeepSeek"),
+                        egui::Button::new("Ask Thinking model"),
                     )
                     .clicked()
                 {
@@ -674,6 +768,7 @@ mod tests {
             receive,
             held: false,
             shortcut: Shortcut::default(),
+            preferences: Preferences::default(),
             session: Session::default(),
             chat: Chat::default(),
             profiles: Profiles::default(),
@@ -704,6 +799,7 @@ mod tests {
             receive,
             held: false,
             shortcut: Shortcut::default(),
+            preferences: Preferences::default(),
             session: Session::default(),
             chat: Chat::default(),
             profiles: Profiles::default(),
@@ -722,25 +818,37 @@ mod tests {
     }
     #[test]
     fn shortcut_edges_and_key_fallback() {
-        let mut k = Shortcut::default();
+        let mut shortcut = Shortcut::default();
         let space = PhysicalKey::Code(KeyCode::Space);
-        assert!(!k.matches(&space, &Key::Named(NamedKey::Space)));
-        k.ctrl = true;
-        assert!(k.matches(&space, &Key::Named(NamedKey::Space)));
-        assert_eq!(k.edge(true, false), Some(true));
-        k.ctrl = false;
-        assert!(k.matches(&space, &Key::Named(NamedKey::Space)));
-        assert_eq!(k.edge(false, true), Some(false));
-        k.index = 1;
-        assert!(k.matches(&PhysicalKey::Code(KeyCode::F8), &Key::Named(NamedKey::F8)));
-        assert!(k.matches(&PhysicalKey::Code(KeyCode::F7), &Key::Named(NamedKey::F8)));
-        assert_eq!(k.edge(true, false), Some(true));
-        assert_eq!(k.edge(true, true), None);
-        assert_eq!(k.edge(false, true), Some(false));
-        k.toggle = true;
-        assert_eq!(k.edge(true, false), Some(true));
-        assert_eq!(k.edge(false, true), None);
-        assert_eq!(k.edge(true, true), Some(false));
+        let f8 = PhysicalKey::Code(KeyCode::F8);
+        assert_eq!(shortcut.matches(space, Key::Named(NamedKey::Space)), None);
+        shortcut.modifiers = ModifiersState::CONTROL;
+        assert_eq!(
+            shortcut.matches(space, Key::Named(NamedKey::Space)),
+            Some(0)
+        );
+        assert_eq!(shortcut.edge(0, space, true, false), Some(true));
+        shortcut.modifiers = ModifiersState::empty();
+        assert_eq!(
+            shortcut.matches(PhysicalKey::Code(KeyCode::F7), Key::Named(NamedKey::F8)),
+            Some(1)
+        );
+        assert_eq!(shortcut.edge(1, f8, true, true), None);
+        assert_eq!(shortcut.edge(0, space, false, true), None);
+        assert_eq!(shortcut.edge(1, f8, false, true), Some(false));
+        shortcut.toggle = true;
+        assert_eq!(shortcut.edge(1, f8, true, false), Some(true));
+        assert_eq!(shortcut.edge(1, f8, false, true), None);
+        assert_eq!(shortcut.edge(0, space, true, true), Some(false));
+        shortcut.bindings = ["Ctrl+Shift+R".parse().unwrap(), "F12".parse().unwrap()];
+        shortcut.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        let physical = PhysicalKey::Code(KeyCode::KeyR);
+        assert_eq!(
+            shortcut.matches(physical, Key::Character("r".into())),
+            Some(0)
+        );
+        shortcut.modifiers = ModifiersState::CONTROL;
+        assert_eq!(shortcut.matches(physical, Key::Character("r".into())), None);
     }
     #[test]
     fn sources_require_current_session_and_safe_link() {

@@ -35,6 +35,50 @@ class ChatTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.play.call_args_list],["First.","Second."])
         self.assertEqual(self.events[-1][0],"done")
 
+    def test_custom_thinking_route_includes_preferred_name(self):
+        self.command.update(name="Alex Rivera", web=True)
+        env = {
+            "COMPANION_THINKING_ENDPOINT": "https://models.example/v1/chat/completions",
+            "COMPANION_THINKING_MODEL": "reply-model",
+            "COMPANION_THINKING_API_KEY": "thinking-fixture",
+            "DEEPSEEK_API_KEY": "legacy-fixture",
+        }
+        with patch.dict(os.environ, env, clear=True), patch.object(
+            chat, "post", return_value=(self.conn, [event({"content": "Hi Alex."}), b"data: [DONE]"])
+        ) as post:
+            chat.ask(self.command, self.cancel, self.report, None, None)
+        host, path, key, payload = post.call_args.args
+        self.assertEqual((host, path, key), ("models.example", "/v1/chat/completions", "thinking-fixture"))
+        self.assertEqual(payload["model"], "reply-model")
+        self.assertIn('"Alex Rivera"', payload["messages"][0]["content"])
+        self.assertNotIn("tools", payload)
+        self.assertNotIn("thinking", payload)
+
+    def test_custom_thinking_does_not_use_legacy_key(self):
+        env = {"COMPANION_THINKING_ENDPOINT": "https://models.example/v1/chat/completions",
+               "DEEPSEEK_API_KEY": "legacy-fixture"}
+        with patch.dict(os.environ, env, clear=True), patch.object(chat, "post") as post:
+            chat.ask(self.command, self.cancel, self.report, None, None)
+        post.assert_not_called()
+        self.assertEqual(self.events[-1][0], "error")
+
+    def test_custom_local_decision_model(self):
+        response = Mock()
+        response.read.return_value = b'{"choices":[{"message":{"content":"delighted"}}]}'
+        env = {"COMPANION_DECISION_ENDPOINT": "http://127.0.0.1:11434/v1/chat/completions",
+               "COMPANION_DECISION_MODEL": "expression-model",
+               "TYPESAFE_API_KEY": "legacy-fixture"}
+        with patch.dict(os.environ, env, clear=True), patch.object(
+            chat, "post", return_value=(self.conn, response)
+        ) as post:
+            chat.mood("Thanks", self.cancel, self.report)
+        host, path, key, payload = post.call_args.args
+        self.assertEqual((host, path, key), ("127.0.0.1:11434", "/v1/chat/completions", None))
+        self.assertEqual(payload["model"], "expression-model")
+        self.assertFalse(payload["stream"])
+        self.assertTrue(post.call_args.kwargs["local_http"])
+        self.assertEqual(self.events, [("mood", "delighted")])
+
     def test_search_scope_and_sources(self):
         self.command["web"]=True
         sources=[{"url_citation":{"url":url}} for url in ("https://example.org","file:///untrusted")]
