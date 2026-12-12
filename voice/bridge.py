@@ -21,7 +21,7 @@ def emit(generation, kind, text="", level=0.0):
         print(json.dumps(dict(id=generation, kind=kind, text=text, level=level)), flush=True)
 
 
-def request(path, data=None):
+def request(path, data=None, expected=None):
     conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
     headers = {"Content-Type": "audio/wav" if path == "/stt" else "application/json"}
     token = os.getenv("VOICE_WORKER_TOKEN")
@@ -33,6 +33,8 @@ def request(path, data=None):
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"Worker returned HTTP {response.status}. Check model and local configuration.")
+        if expected and response.getheader("X-TTS-Voice") != expected:
+            raise ValueError("Voice mismatch. Playback blocked.")
         body = response.read(16_777_217)
         if len(body) > 16_777_216:
             raise ValueError("Worker response too large.")
@@ -53,9 +55,14 @@ def phrases(text):
     return [p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p]
 
 
-def synthesize(text):
+def synthesize(text, voice="builtin"):
     start = time.monotonic()
-    audio = request("/tts", json.dumps({"text": text}).encode())
+    if os.getenv("COMPANION_MANAGED") == "1":
+        audio = request("/profile-tts", json.dumps({"text":text, "voice":voice}).encode(), voice)
+    elif voice != "builtin":
+        raise ValueError("Start the managed launcher for local clips.")
+    else:
+        audio = request("/tts", json.dumps({"text":text}).encode())
     return audio, round((time.monotonic() - start) * 1000)
 
 
@@ -164,6 +171,8 @@ def run(command, cancel, release):
     def report(kind, text="", level=0.0):
         if not cancel.is_set():
             emit(command["id"], kind, text, level)
+    def generate(text):
+        return synthesize(text, command.get("voice", "builtin"))
     def playback(audio, token, notify):
         try:
             play(audio, token, notify, device=command.get("output"))
@@ -173,11 +182,13 @@ def run(command, cancel, release):
         op = command["op"]
         if op == "ask":
             from chat import ask
-            ask(command, cancel, report, synthesize, playback)
+            ask(command, cancel, report, generate, playback)
         elif op == "tone":
             playback(tone(), cancel, report)
             report("done", "Test sound sent. If silent, select another output.")
         elif op == "check":
+            if os.getenv("COMPANION_MANAGED") == "1":
+                report("profiles", request("/profiles").decode())
             health = json.loads(request("/health"))
             report("done", f"Speech: {health['status']} / Dictation: " +
                    ("ready" if health["stt_available"] else "unavailable"))
@@ -194,7 +205,7 @@ def run(command, cancel, release):
             report("timing", f"Transcription: {round((time.monotonic()-start)*1000)} ms")
             report("transcript", text)
         elif op == "speak":
-            speak(command["text"], cancel, report, player=playback)
+            speak(command["text"], cancel, report, synth=generate, player=playback)
     except (OSError, http.client.HTTPException):
         report("error", "Local worker unavailable. You can still type.")
     except ValueError as exc:
@@ -216,6 +227,19 @@ def main():
     try:
         for raw in sys.stdin:
             cmd = json.loads(raw)
+            if cmd["op"] == "preferences":
+                from pathlib import Path
+                prefs = Path(__file__).resolve().parents[1] / "local" / "voice-settings.json"
+                try:
+                    if cmd.get("save"):
+                        tmp = prefs.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(cmd["save"]), encoding="utf8")
+                        tmp.replace(prefs)
+                    elif prefs.exists():
+                        emit(cmd["id"], "preferences", prefs.read_text(encoding="utf8"))
+                except (OSError, UnicodeError):
+                    emit(cmd["id"], "preferences", "{}")
+                continue
             if cmd["op"] == "outputs":
                 try:
                     emit(cmd["id"], "outputs", json.dumps(outputs()))

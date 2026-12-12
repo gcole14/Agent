@@ -14,6 +14,7 @@ fn art_proof() {
     let mut sheet = vec![255u8; 5 * 192 * 3 * 240 * 4];
     for (width, height, count) in [
         (192, 240, 13),
+        (320, 400, 2),
         (1280u32, 720, 13),
         (720, 1280, 13),
         (256, 320, 90),
@@ -72,7 +73,12 @@ fn art_proof() {
                 );
             }
             u.weights = weights;
-            u.yaw = if count == 13 {
+            if width == 320 {
+                u.theme[frame] = 1.;
+                u.weights = [0.; 12];
+                u.time = 1.;
+            }
+            u.yaw = if count == 13 || width == 320 {
                 0.
             } else {
                 0.21 * (t * std::f32::consts::TAU / 3.).sin()

@@ -1,4 +1,4 @@
-struct U { size: vec2<f32>, time: f32, yaw: f32, weights: vec4f, extra:vec4f, rest:vec4f, gaze: vec2<f32>, pad: vec2<f32>, eyes:vec4f, style:vec4f };
+struct U { size: vec2<f32>, time: f32, yaw: f32, weights: vec4f, extra:vec4f, rest:vec4f, gaze: vec2<f32>, pad: vec2<f32>, eyes:vec4f, style:vec4f, theme:vec4f };
 @group(0) @binding(0) var<uniform> u: U;
 struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 @vertex fn vs(@builtin(vertex_index) i:u32)->Out {
@@ -71,12 +71,20 @@ fn field(p:vec2f)->f32 {return exp(-dot(p,p));}
  var c=mix(base,top,field((f-vec2f(-0.68,0.58))*vec2f(1.22,1.04)));
  c=mix(c,vec3f(0.01,0.89,1.),w.z*field((f-vec2f(0.,-0.24))*1.65));
  c=mix(c,bottom,smoothstep(0.17-0.72*w.z,1.03,-f.y-0.62*w.z*abs(f.x)-0.46*w.w*f.x));
+ // Palette overlays retain the original sculpt and expression controls.
+ let frost=mix(vec3f(0.012,0.33,0.72),vec3f(0.15,0.95,1.),field((f-vec2f(-0.4,0.4))*1.2));
+ let gold=vec3f(1.,0.65,0.19);
+ let cool=mix(frost,gold,0.85*smoothstep(0.46,1.24,-f.y+0.3*f.x));
+ let ember=vec3f(1.,0.075,0.008);
+ let iron=vec3f(0.023,0.028,0.047)+vec3f(0.14,0.16,0.21)*field((f-vec2f(-0.52,0.68))*1.65);
+ let hot=iron+ember*(0.52*field((f-vec2f(0.52,-0.68))*1.82)+0.18*smoothstep(0.58,1.,-s.y));
+ c=c*max(0.,1.-u.theme.x-u.theme.y)+cool*u.theme.x+hot*u.theme.y;
  let light=select(0.6+0.22*s.x,0.78+0.21*z+0.09*v.y,on_head);
  let neckShade=0.72+0.27*sqrt(max(0.,1.-pow(abs(q.x/stem),2.)))-0.23*smoothstep(-0.57,-0.38,q.y);
  c*=light*select(neckShade,1.,on_head);
  c=mix(vec3f(dot(c,vec3f(0.21,0.72,0.07))),c,u.style.x)*u.style.y;
  let rim=select(0.12,0.42*pow(1.-z,2.)+0.07*(1.-z),on_head);
- c=mix(c,vec3f(1.),rim);
+ c=mix(c,mix(vec3f(1.),vec3f(0.4,0.43,0.49),u.theme.y),rim);
  // Locally attached spherical screen, suppress undersampled cells at grazing angles.
  let uv=vec2f(atan2(n.x,max(n.z,0.001))*25.,asin(clamp(n.y,-1.,1.))*31.);
  let grid=select(vec2f(q.x*76.,q.y*76.),uv,on_head)*u.eyes.w;
@@ -84,7 +92,7 @@ fn field(p:vec2f)->f32 {return exp(-dot(p,p));}
  let cell=fract(grid+vec2f(0.5*floor(grid.y),0.))-0.5;
  let region=select(0.7,smoothstep(0.13,0.94,abs(n.x)*0.76-n.y*0.58+0.64*(w.x+w.y)*n.y),on_head);
  let dots=1.-smoothstep(0.23-aa*0.4,0.23+aa*0.4+0.01,length(cell));
- c=mix(c,vec3f(1.),dots*region*0.55*(1.-smoothstep(0.42,1.,aa)));
+ c=mix(c,mix(vec3f(1.),ember,u.theme.y),dots*region*0.55*(1.-smoothstep(0.42,1.,aa)));
  // Both lids and the halo use the same curved local eye coordinates.
  let x=n.x-0.046*u.gaze.x*(1.-b.z);
  let t=u.time%4.7;
@@ -93,7 +101,7 @@ fn field(p:vec2f)->f32 {return exp(-dot(p,p));}
  let rad=vec2f(0.154+0.029*w.x-0.024*w.w,0.136+0.064*w.y+0.041*w.z*sign(x)-0.027*w.w);
  let scale=1.+0.25*a.z-0.22*b.x+0.09*a.y;
  let raw=eye/(rad*scale*u.eyes.x);
- let e=vec2f(raw.x,raw.y+raw.x*(0.54*b.w-0.48*a.w+0.15*a.x*sign(x))+u.eyes.y*raw.x*raw.x);
+ let e=vec2f(raw.x,raw.y*(1.+0.38*u.theme.y)-0.23*raw.x*u.theme.y+raw.x*(0.54*b.w-0.48*a.w+0.15*a.x*sign(x))+u.eyes.y*raw.x*raw.x);
  let lid=mix(1.,0.105+0.085*b.z,blink);
  let arc=(0.23-0.50*b.z)*e.x*e.x;
  let outline=max(length(vec2f(e.x,(e.y+blink*arc)/lid))-1.,-e.y-1.3+(w.x+a.y)*(1.24+0.31*e.x)-blink);
@@ -101,7 +109,8 @@ fn field(p:vec2f)->f32 {return exp(-dot(p,p));}
  let dist=max(outline,e.y-cut-blink);
  let cover=(1.-smoothstep(-px*12.,px*12.,dist*lid))*smoothstep(0.05,0.26,n.z);
  let halo=field(e*0.55)*(1.-0.82*blink)*smoothstep(0.,0.4,n.z);
- c=mix(c,vec3f(1.),select(0.,max(cover,(0.54+0.30*u.pad.y)*halo*u.eyes.z),on_head));
+ c=mix(c,mix(vec3f(1.),ember,u.theme.y),select(0.,clamp((0.54+0.30*u.pad.y)*halo*u.eyes.z,0.,1.),on_head));
+ c=mix(c,mix(vec3f(1.),vec3f(1.,0.68,0.40),u.theme.y),select(0.,cover,on_head));
  c+=0.105*u.pad.y*vec3f(1.,0.66,0.42);
  let mask=1.-smoothstep(-px,px,min((d-1.)*0.4,neck));
  return vec4f(mix(vec3f(0.995),c,mask),1.);

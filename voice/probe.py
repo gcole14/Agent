@@ -50,3 +50,21 @@ if __name__ == "__main__":
         response = json.loads(request("/stt", audio))
         print(round(1000*(time.monotonic()-start)), "ms", response["text"])
         assert response["text"].strip()
+
+    import os
+    from pathlib import Path
+    from bridge import synthesize, wav_bytes
+    if "COMPANION_TEST_CLIPS" in os.environ:
+        folder = Path(os.environ["COMPANION_TEST_CLIPS"])
+        assert json.loads(request("/profiles"))["jarvis"] == "Add one clip"
+        for name, sample in zip(("jarvis", "ultron"), samples):
+            with wave.open(io.BytesIO(sample)) as source:
+                rate = source.getframerate()
+                data = source.readframes(source.getnframes())
+                repeated = (data * (1 + 16 * rate // len(data)))[:16 * rate]
+                (folder / (name + ".wav")).write_bytes(wav_bytes(repeated, rate))
+        assert set(json.loads(request("/profiles")).values()) == {"Ready"}
+        for name in ("jarvis", "ultron", "builtin"):
+            audio, elapsed = synthesize("The project is ready.", name)
+            consume(audio, threading.Event(), None)
+            print(name, "header and audio verified", elapsed, "ms")

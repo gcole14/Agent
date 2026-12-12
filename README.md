@@ -12,12 +12,20 @@ Working name and package names are provisional. The two user-supplied images in 
 
 ## Local voice
 
-Run `python voice/launch.py` from the repository root. Allow time for the cached Chatterbox and Whisper models to load. The launcher builds the release studio, starts a separate local worker on a private loopback port with the built-in voice, then opens the voice panel. Close the studio to shut down the managed worker. The default studio and scripted demo never start the audio helper. Use Ctrl+Space by default or select F8, F9 or F10 while the voice window is focused. The status shows press and release events. Tap to toggle lets you press once to start and once to finish. Shortcuts are window-local and reset at launch.
+Run `python voice/launch.py` from the repository root. Allow time for the cached Chatterbox and Whisper models to load. The launcher builds the release studio, starts a separate local worker on a private loopback port with the built-in voice, then opens the voice panel. Close the studio to shut down the managed worker. The default studio and scripted demo never start the audio helper. Use Ctrl+Space by default or select F8, F9 or F10 while the voice window is focused. The status shows press and release events. Tap to toggle lets you press once to start and once to finish. Shortcuts are window-local. The selected key, toggle mode, output name and profile are saved in local/voice-settings.json.
 
 - With the voice panel focused, hold Ctrl+Space, wait for Listening, speak, then release. Alternatively click Record, speak, then click Finish and transcribe. Check the displayed input name and green Mic input meter while talking. The separate audio helper reads the default input for up to 15 seconds. A successful transcript replaces the text in the editor.
-- Select Audio output and click Test sound to check the route without calling a model. Read aloud and spoken answers use that same device. Selection lasts for this session.
+- Select Audio output and click Test sound to check the route without calling a model. Read aloud and spoken answers use that same device. If the saved device is absent, the studio uses Windows default.
 - Edit the text or type your own and click Read aloud. Stop interrupts playback. The selected shortcut also interrupts and requests a new recording. Switching to Studio with F2 cancels voice work. Losing focus stops recording but leaves speech and replies running. Already running model inference can finish but its stale result is discarded.
 - Recording and Read aloud are local. The managed worker suppresses its normal transcript info logs. There is no wake word or computer control.
+
+### Switching profiles
+
+In the managed voice panel, choose Original, JARVIS or Ultron. Preview voice speaks a sample locally. Both custom styles work with the built-in voice by default. Their colors and eye shapes blend on selection. Reduced motion applies the palette immediately. The profile changes the phrasing requested from DeepSeek while preserving the same conversation and tool settings.
+
+For custom speech place one authorized, clean, single-speaker recording per profile in the ignored local/voices directory. Name the files jarvis.wav and ultron.wav. MP3, FLAC and OGG are also accepted. Use 6 to 30 seconds, ideally about 15 seconds without music. Click Check worker after changing files, select the profile and enable Use local reference clip. The checkbox applies to both custom profiles. Missing, invalid or duplicate clips block reference playback. Uncheck it or select Original to return to built-in speech.
+
+Switching cancels active playback, recording or generation. Completed turns remain available. Reference audio is processed locally. The managed launcher isolates voice selection. External standalone Jeff workers keep their own default voice and cannot load these profile clips through this adapter.
 
 ### Optional online answers
 

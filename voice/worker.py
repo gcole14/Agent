@@ -44,8 +44,21 @@ if __name__ == "__main__":
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     os.environ["VOICES_DIR"] = str(Path(__file__).resolve().parent / "builtin-only")
     os.environ["STT_DEFAULT_PROMPT"] = ""
-    from server import app
+    import server
+    import profiles
+    if "--verify" in sys.argv:
+        import tempfile
+        fixtures = tempfile.TemporaryDirectory(dir="local")
+        profiles.CLIPS = Path(fixtures.name).resolve()
+        os.environ["COMPANION_TEST_CLIPS"] = str(profiles.CLIPS)
+    profiles.install(server)
+    app = server.app
+    os.environ["COMPANION_MANAGED"] = "1"
     # The stock worker includes transcripts in its info messages.
     logging.getLogger("jeff-voice-worker").setLevel(logging.WARNING)
     print("Loading cached voice models on this PC...", flush=True)
-    sys.exit(asyncio.run(session(app, "--verify" in sys.argv)))
+    try:
+        sys.exit(asyncio.run(session(app, "--verify" in sys.argv)))
+    finally:
+        if "--verify" in sys.argv:
+            fixtures.cleanup()

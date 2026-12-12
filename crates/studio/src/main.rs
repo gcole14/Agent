@@ -29,6 +29,7 @@ struct Uniform {
     gaze: [f32; 2],
     pad: [f32; 2],
     knobs: [f32; 8],
+    theme: [f32; 4],
 }
 fn surface_size(size: PhysicalSize<u32>, limit: u32) -> PhysicalSize<u32> {
     let longest = size.width.max(size.height).max(1);
@@ -107,6 +108,7 @@ impl Renderer {
             gaze: [0., 0.],
             pad: [0.; 2],
             knobs: panel::Preset::default().knobs,
+            theme: [0.; 4],
         };
         let (pipeline, bind, buffer) = resources(&device, format, uniform);
         Ok(Self {
@@ -231,6 +233,12 @@ fn blend(weights: &mut [f32; 12], pose: usize, dt: f32) {
         *w += (f32::from(i + 1 == pose) - *w) * alpha;
     }
 }
+fn fade_theme(theme: &mut [f32; 4], selected: usize, dt: f32, reduced: bool) {
+    let alpha = if reduced { 1. } else { 1. - (-dt / 0.34).exp() };
+    for (i, v) in theme[..2].iter_mut().enumerate() {
+        *v += (f32::from(selected == i + 1) - *v) * alpha;
+    }
+}
 struct App {
     demo_smoke: bool,
     placement: Option<placement::Placement>,
@@ -244,6 +252,7 @@ struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     clock: f32,
+    theme: [f32; 4],
     panel: Option<panel::Panel>,
     pose: usize,
     weights: [f32; 12],
@@ -271,6 +280,7 @@ impl App {
             window: None,
             renderer: None,
             clock: 0.,
+            theme: [0.; 4],
             panel: None,
             pose: 0,
             weights: [0.; 12],
@@ -538,6 +548,15 @@ impl ApplicationHandler for App {
                     .voice
                     .as_ref()
                     .map_or(0., voice::Voice::level);
+                let selected = if panel.assistant.visible {
+                    panel
+                        .assistant
+                        .voice
+                        .as_ref()
+                        .map_or(0, voice::Voice::theme)
+                } else {
+                    0
+                };
                 let mut settings = panel.settings;
                 if let Some(index) = panel.assistant.pose() {
                     settings.pose = index;
@@ -565,6 +584,7 @@ impl ApplicationHandler for App {
                 self.gaze[0] += (target[0] - self.gaze[0]) * alpha;
                 self.gaze[1] += (target[1] - self.gaze[1]) * alpha;
                 blend(&mut self.weights, self.pose, dt);
+                fade_theme(&mut self.theme, selected, dt, settings.reduced);
                 let u = Uniform {
                     size: viewport
                         .map(|r| {
@@ -583,6 +603,7 @@ impl ApplicationHandler for App {
                         if settings.reduced { 0. } else { level },
                     ],
                     knobs: settings.knobs,
+                    theme: self.theme,
                 };
                 if let Some(r) = &mut self.renderer
                     && let Err(e) = r.draw(viewport, &ctx, output, u)

@@ -163,7 +163,24 @@ struct Chat {
     web: bool,
     jev: bool,
 }
+const PROFILES: [&str; 3] = ["builtin", "jarvis", "ultron"];
+#[derive(Default, serde::Serialize, Deserialize, PartialEq)]
+struct Preferences {
+    profile: usize,
+    clip: bool,
+    shortcut: usize,
+    toggle: bool,
+    output: Option<String>,
+}
+#[derive(Default)]
+struct Profiles {
+    selected: usize,
+    clip: bool,
+    status: std::collections::HashMap<String, String>,
+    warning: String,
+}
 pub struct Voice {
+    profiles: Profiles,
     chat: Chat,
     shortcut: Shortcut,
     outputs: Vec<(i32, String)>,
@@ -223,6 +240,7 @@ impl Voice {
             },
             session: Session::default(),
             shortcut: Shortcut::default(),
+            profiles: Profiles::default(),
             outputs: Vec::new(),
             output: None,
             send,
@@ -230,12 +248,62 @@ impl Voice {
             held: false,
         };
         voice.send("outputs", "");
+        voice.send("preferences", "");
         voice.check();
         voice
     }
+    pub fn theme(&self) -> usize {
+        self.profiles.selected
+    }
+    fn voice_name(&self) -> &'static str {
+        if self.profiles.clip {
+            PROFILES[self.theme()]
+        } else {
+            "builtin"
+        }
+    }
+    fn prefs(&self) -> Preferences {
+        Preferences {
+            profile: self.theme(),
+            clip: self.profiles.clip,
+            shortcut: self.shortcut.index,
+            toggle: self.shortcut.toggle,
+            output: self
+                .outputs
+                .iter()
+                .find(|(i, _)| Some(*i) == self.output)
+                .map(|(_, n)| n.trim_end_matches(" (default)").to_string()),
+        }
+    }
+    fn restore(&mut self, p: Preferences) {
+        if p.profile >= PROFILES.len() || p.shortcut > 3 {
+            return;
+        }
+        self.profiles.selected = p.profile;
+        self.profiles.clip = p.clip;
+        self.shortcut.index = p.shortcut;
+        self.shortcut.toggle = p.toggle;
+        if let Some(name) = p.output {
+            self.output = self
+                .outputs
+                .iter()
+                .find(|(_, n)| n.trim_end_matches(" (default)") == name)
+                .map(|(i, _)| *i);
+            if self.output.is_none() {
+                self.profiles.warning = "Saved output unavailable. Using Windows default.".into();
+            }
+        }
+    }
+    fn select_profile(&mut self, index: usize, clip: bool) {
+        self.stop();
+        self.chat.pending = None;
+        self.profiles.selected = index;
+        self.profiles.clip = clip;
+        self.session.status = "Profile switched.".into();
+    }
     fn send(&self, op: &str, text: &str) {
         let _ = self.send.send(
-            serde_json::json!({"id":self.session.id,"op":op,"text":text,"output":self.output})
+            serde_json::json!({"id":self.session.id,"op":op,"text":text,"output":self.output,"voice":self.voice_name()})
                 .to_string(),
         );
     }
@@ -246,7 +314,7 @@ impl Voice {
         self.session.sources.clear();
         self.session.search_allowed = self.chat.web;
         self.chat.pending = Some((self.session.id, text.into()));
-        let _=self.send.send(serde_json::json!({"id":self.session.id,"op":"ask","text":text,"output":self.output,
+        let _=self.send.send(serde_json::json!({"id":self.session.id,"op":"ask","text":text,"profile":PROFILES[self.theme()],"voice":self.voice_name(),"output":self.output,
         "history":self.chat.history,"aloud":self.chat.aloud,"web":self.chat.web,"jev":self.chat.jev}).to_string());
     }
     fn check(&mut self) {
@@ -297,6 +365,18 @@ impl Voice {
     pub fn update(&mut self) {
         loop {
             match self.receive.try_recv() {
+                Ok(r) if r.kind == "profiles" => {
+                    if let Ok(map) = serde_json::from_str(&r.text) {
+                        self.profiles.status = map;
+                    }
+                }
+                Ok(r) if r.kind == "preferences" => {
+                    if let Ok(p) = serde_json::from_str(&r.text) {
+                        self.restore(p);
+                    } else {
+                        self.profiles.warning = "Voice settings unavailable.".into();
+                    }
+                }
                 Ok(r) if r.kind == "outputs" => {
                     if let Ok(list) = serde_json::from_str(&r.text) {
                         self.outputs = list;
@@ -344,7 +424,61 @@ impl Voice {
         if let Some(t) = self.session.transcript.take() {
             *text = t;
         }
+        let before = self.prefs();
         ui.heading("Local voice");
+        let mut selected = self.theme();
+        ui.horizontal(|ui| {
+            for (i, label) in ["Original", "JARVIS", "Ultron"].iter().enumerate() {
+                ui.selectable_value(&mut selected, i, *label);
+            }
+        });
+        let mut clip = self.profiles.clip;
+        if selected != 0 {
+            let status = self
+                .profiles
+                .status
+                .get(PROFILES[selected])
+                .map(String::as_str)
+                .unwrap_or("Check managed worker");
+            ui.checkbox(&mut clip, "Use local reference clip");
+            ui.small(format!("{}.wav  /  {status}", PROFILES[selected]));
+        }
+        if selected != self.theme() || clip != self.profiles.clip {
+            self.select_profile(selected, clip);
+        }
+        let available = self.voice_name() == "builtin"
+            || self
+                .profiles
+                .status
+                .get(self.voice_name())
+                .is_some_and(|s| s == "Ready");
+        if !available {
+            ui.colored_label(
+                egui::Color32::DARK_RED,
+                "Clip unavailable. Uncheck to use built-in speech.",
+            );
+        }
+        if ui
+            .add_enabled(
+                available && self.session.state == State::Ready,
+                egui::Button::new("Preview voice"),
+            )
+            .clicked()
+        {
+            self.session.advance(State::Working, "Preparing preview...");
+            self.send(
+                "speak",
+                [
+                    "Ready when you are.",
+                    "Your workspace is ready. Shall we begin?",
+                    "Another perfectly ordinary day. How ambitious.",
+                ][selected],
+            );
+        }
+        if !self.profiles.warning.is_empty() {
+            ui.small(&self.profiles.warning);
+        }
+        ui.separator();
         ui.add_enabled_ui(!self.held && !self.shortcut.pressed, |ui| {
             ui.horizontal(|ui| {
                 for (i, label) in ["Ctrl+Space", "F8", "F9", "F10"].iter().enumerate() {
@@ -430,7 +564,7 @@ impl Voice {
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
-                    !busy && !text.trim().is_empty() && text.chars().count() <= 1200,
+                    available && !busy && !text.trim().is_empty() && text.chars().count() <= 1200,
                     egui::Button::new("Read aloud"),
                 )
                 .clicked()
@@ -456,7 +590,10 @@ impl Voice {
             ui.checkbox(&mut self.chat.jev, "Send this prompt to Jev for expression");
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(!text.trim().is_empty(), egui::Button::new("Ask DeepSeek"))
+                    .add_enabled(
+                        !text.trim().is_empty() && (available || !self.chat.aloud),
+                        egui::Button::new("Ask DeepSeek"),
+                    )
                     .clicked()
                 {
                     self.ask(text);
@@ -471,6 +608,13 @@ impl Voice {
                 }
             });
         });
+        let after = self.prefs();
+        if before != after {
+            let _ = self.send.send(
+                serde_json::json!({"op":"preferences","id":self.session.id,"save":after})
+                    .to_string(),
+            );
+        }
         if !self.session.notice.is_empty() {
             ui.small(&self.session.notice);
         }
@@ -533,7 +677,7 @@ mod tests {
                 .receive
                 .recv_timeout(std::time::Duration::from_secs(8))
                 .unwrap();
-            if r.kind != "outputs" {
+            if !matches!(r.kind.as_str(), "outputs" | "profiles" | "preferences") {
                 break r;
             }
         };
@@ -541,6 +685,36 @@ mod tests {
         assert!(reply.text.contains("Dictation: ready"));
         voice.session.apply(reply);
         assert_eq!(voice.session.state, State::Ready);
+    }
+    #[test]
+    fn profile_switch_keeps_context_and_invalidates_audio() {
+        let (send, commands) = mpsc::channel();
+        let (_, receive) = mpsc::channel();
+        let mut v = Voice {
+            send,
+            receive,
+            held: false,
+            shortcut: Shortcut::default(),
+            session: Session::default(),
+            chat: Chat::default(),
+            profiles: Profiles::default(),
+            outputs: vec![(6, "Speakers (default)".into())],
+            output: Some(6),
+        };
+        v.chat.history.push(("a".into(), "b".into()));
+        for i in [1, 2, 0, 1] {
+            let old = v.session.id;
+            v.select_profile(i, true);
+            assert!(commands.recv().unwrap().contains("stop"));
+            v.session.apply(reply(old, "level"));
+            assert_eq!(v.level(), 0.);
+            assert_eq!(v.voice_name(), PROFILES[i]);
+            assert_eq!(v.chat.history.len(), 1);
+        }
+        let saved = v.prefs();
+        v.outputs = vec![(8, "Speakers".into())];
+        v.restore(saved);
+        assert_eq!(v.output, Some(8));
     }
     #[test]
     fn focus_loss_only_cancels_capture() {
@@ -553,6 +727,7 @@ mod tests {
             shortcut: Shortcut::default(),
             session: Session::default(),
             chat: Chat::default(),
+            profiles: Profiles::default(),
             outputs: vec![],
             output: None,
         };
