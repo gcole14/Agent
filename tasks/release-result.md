@@ -1,0 +1,16 @@
+# Agent rename, icon and self-update
+
+Files: assets/brand (source art, agent.ico, make_icon.py), crates/launcher (package `agent`, build.rs, src/update.rs, header and update banner), crates/studio (build.rs, window icon, titles), release.json, release.py, voice/package_windows.py, Setup.cmd, Companion.pyw, README.
+
+- Executables embed the icon and VERSIONINFO (Agent / Agent Studio). Verified via ExtractAssociatedIcon and VersionInfo.
+- Updater: GitHub Releases feed (latest.json + app-only ZIP), SHA-256 check, Windows curl.exe and tar.exe (no new HTTP or ZIP crates), rename-to-.old swap with rollback, Setup rerun when Python locks change. Only new crates: embed-resource 3.0.12 (already in lockfile via gpui) and sha2 0.10 (already in lockfile).
+- Compiled and executed: cargo fmt check, cargo test --workspace, clippy -D warnings all clean. Five new update tests including a real ZIP install through tar.exe.
+- End to end: a 0.1.0 install in a temp folder with AGENT_UPDATE_FEED pointing at a local 0.1.1 feed showed the banner; Update and restart installed 0.1.1, relaunched with --updated, and the next start removed the .old files. Visually inspected the header, title-bar icon and v0.1.1 label (captures/agent-update-banner.png).
+- Limitations: no code signing, so SmartScreen may warn on first run and updates trust HTTPS plus the feed checksum. release.json repo is empty until a public releases repository exists; nothing was published. Existing Companion installs need the new kit once.
+- Next: create the releases repository, set release.json, publish 0.1.1 to prove the hosted path.
+
+## Follow-up: FastDeck interface and new icon
+
+- Launcher restyled after FastDeck (sidebar navigation, title strip with native snap-aware window controls, page titles, cards, segmented controls) in a dark palette whose accents and neutrals come from the icon (rose, coral, orange gradient); src/ui.rs holds tokens, line icons and widgets. Allo Clean is embedded from FastDeck's assets.
+- DirectWrite reports the bundled fonts as "Allo Clean Sharp" and "Allo Clean SemiBold Sharp"; the name-table family "Allo Clean" silently falls back to Segoe UI. Verified with a font probe and zoomed captures.
+- Icon replaced with the transparent "Agent Icon" art; specks removed by morphological opening. Captures: captures/agent-ui-*.png, captures/agent-icon-sizes.png.

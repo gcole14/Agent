@@ -3,7 +3,7 @@ import subprocess
 import sys
 
 root = Path(__file__).resolve().parent
-launcher = root / "target/release/companion.exe"
+launcher = root / "target/release/agent.exe"
 if launcher.is_file():
     subprocess.Popen([str(launcher), *sys.argv[1:]], cwd=root)
 else:
@@ -11,7 +11,7 @@ else:
 
     ctypes.windll.user32.MessageBoxW(
         None,
-        "Build the launcher first with cargo build --release -p studio -p companion",
-        "Companion",
+        "Build the launcher first with cargo build --release -p studio -p agent",
+        "Agent",
         0x30,
     )

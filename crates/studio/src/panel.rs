@@ -125,7 +125,7 @@ impl Panel {
             if !self.open {
                 return;
             }
-            egui::Window::new("Companion Studio")
+            egui::Window::new("Agent Studio")
                 .default_pos([18., 18.])
                 .resizable(false)
                 .collapsible(false)

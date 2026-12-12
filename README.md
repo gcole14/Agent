@@ -1,4 +1,4 @@
-# Companion
+# Agent
 
 A Windows desktop assistant for a second monitor. The character stays responsive during long tasks. The display reports what the assistant actually did, which app it used and when it needs you.
 
@@ -6,25 +6,38 @@ Start with [architecture](docs/ARCHITECTURE.md), [character direction](docs/CHAR
 
 ## Windows GPU setup
 
-Extract the private Companion ZIP to a permanent writable folder on Windows x64 and double-click Setup.cmd. Keep the entire folder together. Setup checks for NVIDIA drivers, uses bundled uv to find or download Python 3.11, installs separate helper and CUDA 12.8 inference environments, downloads Whisper and Chatterbox, runs a GPU smoke test, and creates a desktop shortcut. Allow several GB of downloads and free disk space. Setup can be rerun after a failure. AMD, Intel and CPU inference are unsupported. After setup, the local voice engine works offline.
+Extract the private Agent ZIP to a permanent writable folder on Windows x64 and double-click Setup.cmd. Keep the entire folder together. Setup checks for NVIDIA drivers, uses bundled uv to find or download Python 3.11, installs separate helper and CUDA 12.8 inference environments, downloads Whisper and Chatterbox, runs a GPU smoke test, and creates an Agent desktop shortcut (replacing an older Companion shortcut). Allow several GB of downloads and free disk space. Setup can be rerun after a failure. AMD, Intel and CPU inference are unsupported. After setup, the local voice engine works offline.
 
-To build the private kit from source, install uv, build both release executables and run `python voice/package_windows.py`. The ZIP in local/ contains three MP3 references and WAV previews. Only share with permission for all included voices. Settings, provider credentials, logs and the model cache are excluded. For a development checkout, run Setup.cmd --test with uv on PATH to skip shortcut creation and interactive launch.
+To build the private kit from source, install uv, build both release executables and run `python voice/package_windows.py`. The ZIP in local/ (Agent-Windows-private.zip) contains three MP3 references and WAV previews. Only share with permission for all included voices. Settings, provider credentials, logs and the model cache are excluded. For a development checkout, run Setup.cmd --test with uv on PATH to skip shortcut creation and interactive launch.
 
 ## Desktop launcher
 
-Open the local Companion shortcut or double-click `target/release/companion.exe` for the native Windows GPUI launcher. Build both programs with `cargo build --release -p studio -p companion`. The launcher opens Studio in a separate process. Voice sessions also use the existing local Python worker environments. Older shortcuts through Companion.pyw still work.
+Open the Agent shortcut or double-click `target/release/agent.exe` for the native Windows GPUI launcher. The launcher follows FastDeck's layout in a dark palette: a sidebar with Assistant, Voice, Models and Updates pages, cards, a rose-to-orange accent taken from the icon and the bundled Allo Clean typeface (SIL OFL, crates/launcher/assets/fonts). `--page voice` opens a specific page. Build both programs with `cargo build --release -p studio -p agent`. The launcher opens Studio in a separate process. Voice sessions also use the existing local Python worker environments. Older shortcuts through Companion.pyw still work.
 
-Run `target\release\companion.exe --check` for a brief window check or `target\release\companion.exe --check-session` to load the local models, run the 40-frame Studio smoke test and exit without recording.
+Run `target\release\agent.exe --check` for a brief window check or `target\release\agent.exe --check-session` to load the local models, run the 40-frame Studio smoke test and exit without recording.
 
-Enter an optional preferred name and set a primary and alternate recording shortcut. Type bindings such as Ctrl+Space, Ctrl+Shift+R or F8, then click Save. Letters, digits and Space require Ctrl or Alt. Function keys can be used by themselves except for Studio's F2 and F11. Save writes preferences to local/voice-settings.json and nonblank keys to the current Windows account's Credential Manager. Blank key fields keep the credentials saved for each model slot and endpoint. To remove a key, delete its Companion entry under Windows Credentials. Play sample uses a previously generated WAV through Windows default output. Studio opens the renderer alone. Launch assistant starts both local models and the voice window. The Thinking and Decision slots use DeepSeek and Jev by default. Launch without Save to override a stored key for one session. Close the voice window to release the models. The startup log is local/session.log.
+Enter an optional preferred name and set a primary and alternate recording shortcut. Type bindings such as Ctrl+Space, Ctrl+Shift+R or F8, then click Save. Letters, digits and Space require Ctrl or Alt. Function keys can be used by themselves except for Studio's F2 and F11. Save writes preferences to local/voice-settings.json and nonblank keys to the current Windows account's Credential Manager. Blank key fields keep the credentials saved for each model slot and endpoint. To remove a key, delete its Companion entry under Windows Credentials (stored keys keep the earlier name so they survive the rename). Play sample uses a previously generated WAV through Windows default output. Studio opens the renderer alone. Launch assistant starts both local models and the voice window. The Thinking and Decision slots use DeepSeek and Jev by default. Launch without Save to override a stored key for one session. Close the voice window to release the models. The startup log is local/session.log.
 
 Tab hides or restores the controls on the pure black canvas. F11 toggles fullscreen. Starting a recording restores the panel. To regenerate the private WAV samples from the reference clips on this PC, run `local/models/Scripts/python.exe -B voice/worker.py --previews`. These files live under local/previews and stay out of version control.
+
+## Releases and updates
+
+Installed copies check for a newer release on start and every six hours. When one exists the launcher shows a banner with the first line of the release notes and an **Update and restart** button. The Updates page checks on demand and shows the full release notes. Updates are disabled while a session or Studio is running.
+
+The update downloads an app-only ZIP (Setup.cmd, both executables and the voice scripts), verifies its SHA-256 against the feed, swaps the files in place and reopens Agent. Replaced files are kept as `*.old` until the next start, and a failed install restores them. Voices, previews, settings, models and the Python environments under local/ are never touched. If the Python requirement locks changed, Setup.cmd reruns instead of a plain restart.
+
+To publish:
+
+1. One time: create a GitHub repository for releases with at least one commit, and set `"repo": "owner/name"` in release.json. Clients must be able to download its releases without signing in, so use a public repository (a releases-only repository keeps the source private). Copies built before this setting is present cannot see updates and need the new kit once.
+2. Commit your changes, then run `python release.py 0.2.0 --notes "What changed" --publish`. The script bumps the workspace version, runs fmt, tests and clippy, builds both executables, writes `local/releases/v0.2.0/` (update ZIP and latest.json), commits and tags the release, pushes if a git remote exists and uploads both files with `gh release create`. Omit `--publish` to build and tag only; the script prints the upload command.
+
+Installed copies read `https://github.com/<repo>/releases/latest/download/latest.json`. To test against a local feed, set `AGENT_UPDATE_FEED` to the absolute path of a latest.json whose `url` is an absolute path to the ZIP. Regenerate the icon from the transparent assets/brand/agent.png with `python assets/brand/make_icon.py` (needs Pillow). It removes stray specks and uses a head-only crop at 16-32 px.
 
 ## Foundation
 
 Run `cargo test --workspace` from the repository root. The initial workspace contains a dependency-free presentation reducer and thirteen expression identifiers. See the latest handoff for implemented features. The example workload is synthetic. No provider account, microphone, NAS or running Jeff Bot is needed for the viewer.
 
-Working name and package names are provisional. The two user-supplied images in assets/references are local art direction. Exclude them from distributed binaries. Keep personal data in local/ during development.
+The app is named Agent. Internal identifiers such as companion-core, the COMPANION_* environment variables and Credential Manager entries keep the earlier name. The two user-supplied images in assets/references are local art direction. Exclude them from distributed binaries. Keep personal data in local/ during development.
 
 ## Local voice
 

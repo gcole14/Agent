@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Companion - Windows x64 GPU setup
+echo Agent - Windows x64 GPU setup
 echo Keep this folder in its permanent location. First setup downloads several GB.
 where nvidia-smi >nul 2>&1 || goto gpu
 nvidia-smi --query-gpu=name --format=csv,noheader || goto gpu
@@ -15,10 +15,10 @@ if not exist local\voice-env\Scripts\python.exe "%UV%" venv --python 3.11 local\
 "%UV%" pip install --python local\models\Scripts\python.exe --no-deps -r voice\cuda.lock --index-url https://download.pytorch.org/whl/cu128 || goto failed
 echo Loading Chatterbox and Whisper on the GPU...
 local\models\Scripts\python.exe -B voice\worker.py --setup || goto failed
-target\release\companion.exe --check-session || goto failed
+target\release\agent.exe --check-session || goto failed
 if /i "%~1"=="--test" exit /b 0
-powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'),'Companion.lnk')); $s.TargetPath=(Resolve-Path 'target/release/companion.exe').Path; $s.WorkingDirectory=$PWD.Path; $s.Save()" || goto failed
-start "" "target\release\companion.exe"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $d=[Environment]::GetFolderPath('Desktop'); Remove-Item -LiteralPath ([IO.Path]::Combine($d,'Companion.lnk')) -ErrorAction SilentlyContinue; $s=(New-Object -ComObject WScript.Shell).CreateShortcut([IO.Path]::Combine($d,'Agent.lnk')); $s.TargetPath=(Resolve-Path 'target/release/agent.exe').Path; $s.WorkingDirectory=$PWD.Path; $s.IconLocation=$s.TargetPath+',0'; $s.Save()" || goto failed
+start "" "target\release\agent.exe"
 exit /b 0
 :gpu
 echo This build needs an NVIDIA GPU and compatible NVIDIA driver.

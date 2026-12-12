@@ -14,7 +14,8 @@ use winit::{
     event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Fullscreen, Window, WindowAttributes, WindowId},
+    platform::windows::IconExtWindows,
+    window::{Fullscreen, Icon, Window, WindowAttributes, WindowId},
 };
 
 const SHADER: &str = include_str!("face.wgsl");
@@ -291,7 +292,7 @@ impl App {
     fn title(&self) {
         if let Some(w) = &self.window {
             w.set_title(&format!(
-                "Companion Studio - {} | F2 assistant | Tab controls | R reset | F11 fullscreen | Esc exit",
+                "Agent Studio - {} | F2 assistant | Tab controls | R reset | F11 fullscreen | Esc exit",
                 name(EXPRESSIONS[self.pose])
             ))
         }
@@ -320,7 +321,8 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = WindowAttributes::default()
-            .with_title("Companion Studio")
+            .with_title("Agent Studio")
+            .with_window_icon(Icon::from_resource(1, None).ok())
             .with_inner_size(PhysicalSize::new(1280, 720));
         let attrs = match &self.placement {
             Some(place) => place.attributes(el, attrs),
