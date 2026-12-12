@@ -35,8 +35,6 @@ pub const ACCENT_SOFT: u32 = 0x2e1a20;
 pub const ACCENT_BORDER: u32 = 0x74364a;
 /// Dark ink for text on the warm gradient, which white would not contrast with enough.
 pub const ON_ACCENT: u32 = 0x1d1013;
-pub const SUCCESS: u32 = 0x34c48a;
-pub const WARN: u32 = 0xe0a23a;
 pub const DANGER: u32 = 0xc4383e;
 
 /// Registers the fonts and points gpui-component inputs at the palette.

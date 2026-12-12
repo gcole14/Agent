@@ -12,9 +12,9 @@ use session::{Action, Settings};
 use std::{sync::Arc, time::Duration};
 use ui::{
     ACCENT, ACCENT_BORDER, ACCENT_SOFT, ACCENT_TEXT, BG_INPUT, BG_SIDEBAR, BG_WINDOW,
-    BORDER_SUBTLE, Icon, SUCCESS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, WARN, badge, card,
-    column, divider, field_label, icon, muted, page_title, primary_button, row, secondary_button,
-    section_heading, semibold,
+    BORDER_SUBTLE, Icon, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, badge, card, column, divider,
+    field_label, icon, muted, page_title, primary_button, row, secondary_button, section_heading,
+    semibold,
 };
 use voice_settings::{Binding, clean_name};
 
@@ -98,7 +98,7 @@ impl Launcher {
             status: if updated {
                 format!("Updated to Agent {}", update::CURRENT)
             } else {
-                "Ready".into()
+                String::new()
             },
         }
     }
@@ -311,7 +311,6 @@ impl Launcher {
             .child(row().gap_3().children(actions))
     }
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let dot = if self.busy { WARN } else { SUCCESS };
         column()
             .w(px(236.))
             .h_full()
@@ -349,28 +348,11 @@ impl Launcher {
             )
             .child(div().flex_1())
             .child(
-                column()
-                    .gap_1()
+                div()
                     .px(px(6.))
-                    .child(
-                        row()
-                            .items_start()
-                            .child(
-                                div()
-                                    .mt(px(5.))
-                                    .size(px(8.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(rgb(dot)),
-                            )
-                            .child(muted(self.status.clone(), 12.5)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(format!("Agent v{}", update::CURRENT)),
-                    ),
+                    .text_size(px(11.5))
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(format!("Agent v{}", update::CURRENT)),
             )
     }
     fn update_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -486,7 +468,7 @@ impl Launcher {
                             .hover(|h| h.border_color(rgb(ui::BORDER_HOVER)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.prefs.profile = i;
-                                this.status = "Ready".into();
+                                this.status.clear();
                                 cx.notify();
                             }))
                     })
@@ -802,10 +784,12 @@ impl Render for Launcher {
                             .pr_2()
                             .pt(px(6.))
                             .child(
-                                div()
+                                row()
                                     .flex_1()
                                     .h_full()
-                                    .window_control_area(WindowControlArea::Drag),
+                                    .pl(px(28.))
+                                    .window_control_area(WindowControlArea::Drag)
+                                    .child(muted(self.status.clone(), 12.5)),
                             )
                             .child(ui::window_controls()),
                     )
