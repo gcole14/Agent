@@ -1,3 +1,7 @@
+mod pacing;
+mod placement;
+use pacing::{Benchmark, Mode};
+use std::time::Duration;
 mod panel;
 use companion_core::{EXPRESSIONS, Expression};
 use std::{sync::Arc, time::Instant};
@@ -108,10 +112,16 @@ impl Renderer {
     ) -> Result<(), String> {
         self.queue
             .write_buffer(&self.buffer, 0, bytemuck::bytes_of(&u));
-        let frame = self
-            .surface
-            .get_current_texture()
-            .map_err(|e| format!("surface: {e}"))?;
+        let frame = match self.surface.get_current_texture() {
+            Ok(f) => f,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.surface.configure(&self.device, &self.config);
+                self.surface
+                    .get_current_texture()
+                    .map_err(|e| format!("reacquiring surface: {e}"))?
+            }
+            Err(e) => return Err(format!("surface: {e}")),
+        };
         let view = frame.texture.create_view(&Default::default());
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
@@ -194,6 +204,14 @@ fn blend(weights: &mut [f32; 12], pose: usize, dt: f32) {
     }
 }
 struct App {
+    placement: Option<placement::Placement>,
+    active: Instant,
+    refresh_mhz: u32,
+    check_at: Instant,
+    occluded: bool,
+    benchmark: Option<Benchmark>,
+    bench: bool,
+
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
     clock: f32,
@@ -210,7 +228,15 @@ struct App {
 }
 impl App {
     fn new(smoke: bool) -> Self {
+        let bench = std::env::args().any(|a| a == "--benchmark");
         Self {
+            active: Instant::now(),
+            refresh_mhz: 60000,
+            check_at: Instant::now(),
+            occluded: false,
+            benchmark: None,
+            bench,
+            placement: (!bench && !smoke).then(placement::Placement::load),
             window: None,
             renderer: None,
             clock: 0.,
@@ -260,11 +286,22 @@ impl ApplicationHandler for App {
         let attrs = WindowAttributes::default()
             .with_title("Companion Studio")
             .with_inner_size(PhysicalSize::new(1280, 720));
+        let attrs = match &self.placement {
+            Some(place) => place.attributes(el, attrs),
+            None => attrs,
+        };
         let w = Arc::new(el.create_window(attrs).expect("window"));
         match pollster::block_on(Renderer::new(w.clone())) {
             Ok(r) => {
                 self.renderer = Some(r);
                 self.panel = Some(panel::Panel::new(&w));
+                if self.bench {
+                    self.benchmark = Some(Benchmark::new(&w));
+                    self.panel.as_mut().unwrap().open = false;
+                }
+                if let Some(place) = &mut self.placement {
+                    place.remember(&w);
+                }
                 self.window = Some(w);
                 self.title()
             }
@@ -277,6 +314,34 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.window.as_ref().is_none_or(|w| w.id() != id) {
             return;
+        }
+        let w = self.window.as_ref().unwrap();
+        if matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::CloseRequested
+        ) && let Some(place) = &mut self.placement
+        {
+            place.remember(w);
+        }
+        if matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Focused(true)
+        ) {
+            let wake = self.active.elapsed() >= Duration::from_secs(4)
+                || self.panel.as_ref().is_some_and(|p| p.quiet);
+            self.active = Instant::now();
+            if wake && !self.minimized && !self.bench {
+                w.request_redraw();
+            }
         }
         let panel = self.panel.as_mut().unwrap();
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
@@ -301,6 +366,18 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Occluded(hidden) => {
+                self.occluded = hidden;
+                if !hidden {
+                    self.last = Instant::now();
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(r) = &mut self.renderer {
+                    r.resize(w.inner_size());
+                }
+            }
             WindowEvent::Resized(s) => {
                 if let Some(r) = &mut self.renderer {
                     r.resize(s);
@@ -322,6 +399,7 @@ impl ApplicationHandler for App {
                     _ => return,
                 };
                 match code {
+                    KeyCode::KeyQ if !event.repeat => panel.quiet = !panel.quiet,
                     KeyCode::Escape => {
                         if let Some(w) = &self.window {
                             if w.fullscreen().is_some() {
@@ -370,7 +448,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if self.minimized {
+                if self.minimized || self.occluded || w.is_minimized() == Some(true) {
                     return;
                 }
                 let dt = self.last.elapsed().as_secs_f32().min(0.1);
@@ -378,7 +456,12 @@ impl ApplicationHandler for App {
                 let size = self.window.as_ref().unwrap().inner_size();
                 let output = panel.ui(self.window.as_ref().unwrap());
                 let ctx = panel.state.egui_ctx().clone();
-                let settings = panel.settings;
+                let mut settings = panel.settings;
+                settings.reduced |= panel.quiet
+                    || self
+                        .benchmark
+                        .as_ref()
+                        .is_some_and(|b| b.mode() == Mode::Quiet);
                 if settings.pose != self.pose {
                     self.pose = settings.pose;
                     self.title();
@@ -413,6 +496,9 @@ impl ApplicationHandler for App {
                     el.exit();
                     return;
                 }
+                if let Some(bench) = &mut self.benchmark {
+                    bench.frame(self.last);
+                }
                 self.frames += 1;
                 if self.smoke && self.frames == 20 {
                     self.panel.as_mut().unwrap().settings.pose = 11;
@@ -425,14 +511,49 @@ impl ApplicationHandler for App {
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        if self.minimized {
-            el.set_control_flow(ControlFlow::Wait)
-        } else {
-            el.set_control_flow(ControlFlow::Poll);
-            if let Some(w) = &self.window {
-                w.request_redraw()
+        if el.exiting() {
+            return;
+        }
+        let Some(w) = &self.window else { return };
+        let now = Instant::now();
+        if let Some(bench) = &mut self.benchmark
+            && bench.advance(w)
+        {
+            el.exit();
+            return;
+        }
+        if now >= self.check_at {
+            self.check_at = now + Duration::from_secs(1);
+            self.refresh_mhz = w
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz())
+                .unwrap_or(60000);
+            if let Some(place) = &mut self.placement {
+                place.check(w);
             }
         }
+        let hidden = self.minimized || self.occluded || w.is_minimized() == Some(true);
+        let mut mode = Mode::choose(
+            hidden,
+            self.panel.as_ref().is_some_and(|p| p.quiet),
+            self.active.elapsed(),
+        );
+        if !hidden
+            && let Some(b) = &self.benchmark
+            && b.mode() != Mode::Suspended
+        {
+            mode = b.mode();
+        }
+        let mut wake = self.check_at;
+        if let Some(interval) = mode.interval(self.refresh_mhz) {
+            let next = self.last + interval;
+            if now >= next {
+                w.request_redraw();
+            } else {
+                wake = wake.min(next);
+            }
+        }
+        el.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 }
 fn main() {
@@ -440,8 +561,11 @@ fn main() {
     let mut app = App::new(smoke);
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.run_app(&mut app).expect("run viewer");
+    if let Some(place) = &app.placement {
+        place.save();
+    }
     if let Some(e) = app.error {
-        eprintln!("GPU smoke failed: {e}");
+        eprintln!("Studio failed: {e}");
         std::process::exit(1)
     }
     if smoke && app.frames < 40 {

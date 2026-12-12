@@ -64,6 +64,7 @@ pub struct Panel {
     pub state: egui_winit::State,
     pub settings: Preset,
     pub open: bool,
+    pub quiet: bool,
     slot: usize,
     pending: Option<mpsc::Receiver<Reply>>,
     message: String,
@@ -76,6 +77,7 @@ impl Panel {
             state: egui_winit::State::new(ctx, egui::ViewportId::ROOT, w, None, None, None),
             settings: Preset::default(),
             open: true,
+            quiet: false,
             slot: 1,
             pending: None,
             message: String::new(),
@@ -137,6 +139,8 @@ impl Panel {
                         ui.add(egui::Slider::new(v, lo..=hi).text(label).fixed_decimals(2));
                     }
                     ui.checkbox(&mut self.settings.reduced, "Reduced motion");
+                    ui.checkbox(&mut self.quiet, "Quiet mode (Q)")
+                        .on_hover_text("Freeze idle motion and lower redraw rate");
                     ui.separator();
                     ui.add_enabled_ui(self.pending.is_none(), |ui| {
                         ui.horizontal(|ui| {
