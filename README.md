@@ -10,6 +10,19 @@ Run `cargo test --workspace` from the repository root. The initial workspace con
 
 Working name and package names are provisional. The two user-supplied images in assets/references are local art direction. Exclude them from distributed binaries. Keep personal data in local/ during development.
 
+## Local voice
+
+Run `python voice/launch.py` from the repository root. Allow time for the cached Chatterbox and Whisper models to load. The launcher builds the release studio, starts a separate local worker on a private loopback port with the built-in voice, then opens the voice panel. Close the studio to shut down the managed worker. The default studio and scripted demo never start the audio helper.
+
+- With the voice panel focused, hold F8, wait for Listening, speak, then release. The separate audio helper reads the default input for up to 15 seconds. A successful transcript replaces the text in the editor.
+- Edit the text or type your own and click Read aloud. Stop interrupts playback. F8 also interrupts and requests a new recording. Switching to Studio with F2 or losing focus cancels voice work. Already running model inference can finish but its stale result is discarded.
+- This is a local dictation and speech preview. No chat model, live computer control, or wake word is enabled. Device audio is buffered in memory. The managed worker suppresses its normal transcript info logs.
+- If running an existing Jeff-compatible worker, `cargo run -p studio -- --voice` connects to 127.0.0.1 on VOICE_WORKER_PORT (default 8100). It uses that worker's own voice and logging settings. The helper uses VOICE_WORKER_TOKEN from the environment when configured. The text editor stays available if the worker fails.
+
+The Windows launcher expects Python 3.11, the existing Jeff-Bot/voice_worker virtual environment under the user profile (override JEFF_WORKER_DIR if moved), and cached models. The companion helper environment was created locally. To rebuild it run `python -m venv local/voice-env` followed by `local/voice-env/Scripts/python.exe -m pip install -r voice/requirements.txt`.
+
+Run `python voice/launch.py --verify` to test both real models with generated WAV and the Rust helper connection, without opening audio devices. Run `local/voice-env/Scripts/python.exe -B voice/test_bridge.py` for offline interruption and failure tests.
+
 ## Offline assistant demo
 
 Run `cargo run -p studio -- --demo` or press F2 in the studio. Type a project note and press Enter or Prepare draft. The character thinks for 15 seconds while the window continues drawing. Review the exact draft and approve a silent speech preview or decline. Stop cancels the current run, including during the preview. To try a failed run, check Simulate a failure before submitting. F2 returns to the studio once the run ends.

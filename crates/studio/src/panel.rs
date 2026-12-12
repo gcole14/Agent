@@ -132,7 +132,14 @@ impl Panel {
                 .max_height((ctx.screen_rect().height() - 85.).max(80.))
                 .show(ctx, |ui| {
                     ui.set_width(234.);
-                    if ui.button("Try assistant demo (F2)").clicked() {
+                    if ui
+                        .button(if self.assistant.voice.is_some() {
+                            "Local voice (F2)"
+                        } else {
+                            "Try assistant demo (F2)"
+                        })
+                        .clicked()
+                    {
                         self.assistant.toggle();
                     }
                     ui.label("EXPRESSION");

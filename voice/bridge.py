@@ -1,0 +1,196 @@
+"""Local voice sidecar. The only device input entry point is an explicit press."""
+import array
+import concurrent.futures
+import http.client
+import io
+import json
+import math
+import os
+import re
+import threading
+import time
+import wave
+import sys
+
+PORT = int(os.getenv("VOICE_WORKER_PORT", "8100"))
+PRINT_LOCK = threading.Lock()
+
+
+def emit(generation, kind, text="", level=0.0):
+    with PRINT_LOCK:
+        print(json.dumps(dict(id=generation, kind=kind, text=text, level=level)), flush=True)
+
+
+def request(path, data=None):
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
+    headers = {"Content-Type": "audio/wav" if path == "/stt" else "application/json"}
+    token = os.getenv("VOICE_WORKER_TOKEN")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        conn.connect()
+        conn.request("GET" if data is None else "POST", path, body=data, headers=headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError(f"Worker returned HTTP {response.status}. Check model and local configuration.")
+        body = response.read(16_777_217)
+        if len(body) > 16_777_216:
+            raise ValueError("Worker response too large.")
+        return body
+    finally:
+        conn.close()
+
+
+def wav_bytes(pcm, rate):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 2, rate, 0, "NONE", ""))
+        wav.writeframes(pcm)
+    return buf.getvalue()
+
+
+def phrases(text):
+    return [p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p]
+
+
+def synthesize(text):
+    start = time.monotonic()
+    audio = request("/tts", json.dumps({"text": text}).encode())
+    return audio, round((time.monotonic() - start) * 1000)
+
+
+def capture(cancel, release, report):
+    import sounddevice as sd
+    rate = int(sd.query_devices(kind="input")["default_samplerate"])
+    block = rate // 50
+    pcm = bytearray()
+    if cancel.is_set():
+        return None
+    if release.is_set():
+        raise ValueError("Press and hold F8 until the listening indicator appears.")
+    with sd.RawInputStream(channels=1, samplerate=rate, dtype="int16", blocksize=block) as stream:
+        report("listening", "Listening. Release F8 to transcribe.")
+        for _ in range(15 * 50):
+            if cancel.is_set() or release.is_set():
+                break
+            data, overflow = stream.read(block)
+            if overflow:
+                raise ValueError("Input overflow. Try again.")
+            pcm.extend(data)
+    if cancel.is_set():
+        return None
+    if len(pcm) < rate * 0.25 * 2:
+        raise ValueError("Hold F8 for at least a quarter second.")
+    return wav_bytes(pcm, rate)
+
+
+def play(audio, cancel, report, output=None):
+    if output is None:
+        import sounddevice as sd
+        output = sd.RawOutputStream
+    with wave.open(io.BytesIO(audio), "rb") as wav:
+        if wav.getsampwidth() != 2 or not wav.getnframes():
+            raise ValueError("Expected a PCM16 WAV.")
+        rate = wav.getframerate()
+        if cancel.is_set():
+            return
+        with output(samplerate=rate, channels=wav.getnchannels(), dtype="int16",
+                    latency="low") as stream:
+            while True:
+                if cancel.is_set():
+                    stream.abort()
+                    return
+                chunk = wav.readframes(rate // 50)
+                if not chunk:
+                    break
+                stream.write(chunk)
+                samples = array.array("h", chunk)
+                rms = math.sqrt(sum(x*x for x in samples) / len(samples))
+                report("level", "", min(1.0, rms / 4800))
+            report("level", "", 0.0)
+
+
+def speak(text, cancel, report, synth=synthesize, player=play):
+    if cancel.is_set():
+        return
+    parts = phrases(text)
+    if not parts:
+        raise ValueError("Enter text to read.")
+    # At most one item playing and one in synthesis. Never queue the full reply.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(synth, parts[0])
+        for i in range(len(parts)):
+            audio, ms = pending.result()
+            if cancel.is_set():
+                return
+            if i + 1 < len(parts):
+                pending = pool.submit(synth, parts[i + 1])
+            report("segment", f"Phrase {i+1}/{len(parts)} generated in {ms} ms")
+            player(audio, cancel, report)
+            if cancel.is_set():
+                return
+            if i + 1 < len(parts) and not pending.done():
+                report("working", "Generating next phrase...")
+    report("done", "Playback complete.")
+
+
+def run(command, cancel, release):
+    def report(kind, text="", level=0.0):
+        if not cancel.is_set():
+            emit(command["id"], kind, text, level)
+    try:
+        op = command["op"]
+        if op == "check":
+            health = json.loads(request("/health"))
+            report("done", f"Speech: {health['status']} / Dictation: " +
+                   ("ready" if health["stt_available"] else "unavailable"))
+        elif op == "record":
+            if not json.loads(request("/health"))["stt_available"]:
+                raise ValueError("Dictation unavailable. Type instead.")
+            audio = capture(cancel, release, report)
+            if not audio or cancel.is_set():
+                return
+            report("working", "Transcribing locally...")
+            start = time.monotonic()
+            result = json.loads(request("/stt", audio))
+            text = result["text"].strip()
+            if not text:
+                raise ValueError("No speech detected.")
+            report("timing", f"Transcription: {round((time.monotonic()-start)*1000)} ms")
+            report("transcript", text)
+        elif op == "speak":
+            speak(command["text"], cancel, report)
+    except (OSError, http.client.HTTPException):
+        report("error", "Local worker unavailable. You can still type.")
+    except ValueError as exc:
+        report("error", str(exc)[:120])
+    except Exception as exc:
+        report("error", f"Voice unavailable ({type(exc).__name__}). Check the local audio device.")
+
+
+def main():
+    cancel, release = threading.Event(), threading.Event()
+    current = None
+    worker = None
+    try:
+        for raw in sys.stdin:
+            cmd = json.loads(raw)
+            if cmd["op"] == "release":
+                if current == cmd["id"]:
+                    release.set()
+                continue
+            cancel.set()
+            current = cmd["id"]
+            if cmd["op"] == "stop":
+                continue
+            cancel, release = threading.Event(), threading.Event()
+            worker = threading.Thread(target=run, args=(cmd, cancel, release), daemon=True)
+            worker.start()
+    finally:
+        cancel.set()
+        if worker:
+            worker.join(timeout=0.3)
+
+
+if __name__ == "__main__":
+    main()

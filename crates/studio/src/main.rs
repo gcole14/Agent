@@ -1,6 +1,7 @@
 mod assistant;
 mod pacing;
 mod placement;
+mod voice;
 use pacing::{Benchmark, Mode};
 use std::time::Duration;
 mod panel;
@@ -270,7 +271,7 @@ impl App {
     fn title(&self) {
         if let Some(w) = &self.window {
             w.set_title(&format!(
-                "Companion Studio - {} | F2 demo | Tab controls | R reset | F11 fullscreen | Esc exit",
+                "Companion Studio - {} | F2 assistant | Tab controls | R reset | F11 fullscreen | Esc exit",
                 name(EXPRESSIONS[self.pose])
             ))
         }
@@ -313,6 +314,11 @@ impl ApplicationHandler for App {
                 if self.demo_smoke || std::env::args().any(|a| a == "--demo") {
                     self.panel.as_mut().unwrap().assistant =
                         assistant::Assistant::new(true, self.demo_smoke);
+                }
+                if !self.demo_smoke && !self.bench && std::env::args().any(|a| a == "--voice") {
+                    let a = &mut self.panel.as_mut().unwrap().assistant;
+                    a.visible = true;
+                    a.voice = Some(voice::Voice::new());
                 }
                 if self.bench {
                     self.benchmark = Some(Benchmark::new(&w));
@@ -363,6 +369,27 @@ impl ApplicationHandler for App {
             }
         }
         let panel = self.panel.as_mut().unwrap();
+        if !self.smoke
+            && panel.assistant.visible
+            && let Some(v) = &mut panel.assistant.voice
+        {
+            match &event {
+                WindowEvent::Focused(false)
+                | WindowEvent::CloseRequested
+                | WindowEvent::Occluded(true) => v.stop(),
+                WindowEvent::KeyboardInput {
+                    event: key,
+                    is_synthetic,
+                    ..
+                } if key.physical_key == PhysicalKey::Code(KeyCode::F8) => {
+                    if !key.repeat && (!*is_synthetic || key.state == ElementState::Released) {
+                        v.press(key.state == ElementState::Pressed);
+                    }
+                    return;
+                }
+                _ => (),
+            }
+        }
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
             && key.physical_key == PhysicalKey::Code(KeyCode::F2)
         {
@@ -489,6 +516,11 @@ impl ApplicationHandler for App {
                 let ctx = panel.state.egui_ctx().clone();
                 let viewport = panel.assistant.viewport;
                 let done = panel.assistant.finished;
+                let level = panel
+                    .assistant
+                    .voice
+                    .as_ref()
+                    .map_or(0., voice::Voice::level);
                 let mut settings = panel.settings;
                 if let Some(index) = panel.assistant.pose() {
                     settings.pose = index;
@@ -529,7 +561,10 @@ impl ApplicationHandler for App {
                     yaw: self.gaze[0] * 0.24 * settings.knobs[6],
                     weights: self.weights,
                     gaze: self.gaze,
-                    pad: [f32::from(settings.reduced), 0.],
+                    pad: [
+                        f32::from(settings.reduced),
+                        if settings.reduced { 0. } else { level },
+                    ],
                     knobs: settings.knobs,
                 };
                 if let Some(r) = &mut self.renderer

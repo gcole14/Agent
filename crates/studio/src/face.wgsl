@@ -101,7 +101,8 @@ fn field(p:vec2f)->f32 {return exp(-dot(p,p));}
  let dist=max(outline,e.y-cut-blink);
  let cover=(1.-smoothstep(-px*12.,px*12.,dist*lid))*smoothstep(0.05,0.26,n.z);
  let halo=field(e*0.55)*(1.-0.82*blink)*smoothstep(0.,0.4,n.z);
- c=mix(c,vec3f(1.),select(0.,max(cover,0.54*halo*u.eyes.z),on_head));
+ c=mix(c,vec3f(1.),select(0.,max(cover,(0.54+0.30*u.pad.y)*halo*u.eyes.z),on_head));
+ c+=0.105*u.pad.y*vec3f(1.,0.66,0.42);
  let mask=1.-smoothstep(-px,px,min((d-1.)*0.4,neck));
  return vec4f(mix(vec3f(0.995),c,mask),1.);
 }

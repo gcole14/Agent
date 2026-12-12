@@ -3,6 +3,7 @@ use egui::{Color32, RichText};
 use std::time::{Duration, Instant};
 
 pub struct Assistant {
+    pub voice: Option<crate::voice::Voice>,
     pub visible: bool,
     pub script: Script,
     pub viewport: Option<egui::Rect>,
@@ -22,6 +23,7 @@ impl Assistant {
     pub fn new(visible: bool, replay: bool) -> Self {
         Self {
             visible,
+            voice: None,
             script: Script::default(),
             viewport: None,
             input: String::from("Review the animation presets on Friday."),
@@ -38,6 +40,11 @@ impl Assistant {
         }
     }
     pub fn pose(&self) -> Option<usize> {
+        if self.visible
+            && let Some(v) = &self.voice
+        {
+            return v.pose().or(Some(0));
+        }
         (self.visible && self.script.view.phase != Phase::Idle).then(|| {
             EXPRESSIONS
                 .iter()
@@ -47,6 +54,9 @@ impl Assistant {
     }
     pub fn toggle(&mut self) {
         if !self.script.busy() {
+            if let Some(v) = &mut self.voice {
+                v.stop();
+            }
             self.visible = !self.visible;
         }
     }
@@ -56,6 +66,10 @@ impl Assistant {
     }
     pub fn update(&mut self) {
         self.viewport = None;
+        if let Some(v) = &mut self.voice {
+            v.update();
+            return;
+        }
         let now = self.epoch.elapsed();
         if self.replay && self.script.view.run == 0 {
             self.start(now);
@@ -116,6 +130,13 @@ impl Assistant {
         self.viewport = Some(ctx.available_rect());
     }
     fn card(&mut self, ui: &mut egui::Ui) {
+        if let Some(v) = &mut self.voice {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                v.ui(ui, &mut self.input);
+                ui.small("F2 switches between voice and studio.");
+            });
+            return;
+        }
         let now = self.epoch.elapsed();
         let phase = self.script.view.phase;
         let run = self.script.view.run;
