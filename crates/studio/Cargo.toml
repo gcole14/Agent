@@ -10,3 +10,6 @@ wgpu = "24.0"
 winit = "0.30"
 pollster = "0.4"
 bytemuck = { version = "1.21", features = ["derive"] }
+
+[dev-dependencies]
+png = "0.17"
