@@ -55,14 +55,12 @@ def phrases(text):
     return [p for p in re.split(r"(?<=[.!?])\s+", text.strip()) if p]
 
 
-def synthesize(text, voice="builtin"):
+def synthesize(text, voice="jarvis"):
     start = time.monotonic()
     if os.getenv("COMPANION_MANAGED") == "1":
         audio = request("/profile-tts", json.dumps({"text":text, "voice":voice}).encode(), voice)
-    elif voice != "builtin":
-        raise ValueError("Start the managed launcher for local clips.")
     else:
-        audio = request("/tts", json.dumps({"text":text}).encode())
+        raise ValueError("Start the managed launcher for local clips.")
     return audio, round((time.monotonic() - start) * 1000)
 
 
@@ -172,7 +170,7 @@ def run(command, cancel, release):
         if not cancel.is_set():
             emit(command["id"], kind, text, level)
     def generate(text):
-        return synthesize(text, command.get("voice", "builtin"))
+        return synthesize(text, command.get("voice", "jarvis"))
     def playback(audio, token, notify):
         try:
             play(audio, token, notify, device=command.get("output"))

@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod credentials;
 mod session;
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -8,8 +9,8 @@ use gpui_component::{
 use session::{Action, Settings};
 use std::{sync::Arc, time::Duration};
 
-const NAMES: [&str; 3] = ["Original", "JARVIS", "Ultron"];
-const TINT: [u32; 3] = [0xc4ec98, 0x88ddff, 0xff987d];
+const NAMES: [&str; 3] = ["JARVIS", "Ultron", "Cowboy"];
+const TINT: [u32; 3] = [0x88ddff, 0xff987d, 0xc4ec98];
 const MUTED: u32 = 0x9da9bc;
 struct Launcher {
     prefs: Settings,
@@ -34,9 +35,9 @@ fn column() -> Div {
 impl Launcher {
     fn new(prefs: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let bytes: [&[u8]; 3] = [
-            include_bytes!("../assets/original.png"),
             include_bytes!("../assets/jarvis.png"),
             include_bytes!("../assets/ultron.png"),
+            include_bytes!("../assets/cowboy.png"),
         ];
         Self {
             prefs,
@@ -54,7 +55,7 @@ impl Launcher {
             return;
         }
         let mut keys = [String::new(), String::new()];
-        if action == Action::Assistant {
+        if matches!(action, Action::Assistant | Action::Save) {
             for (i, key) in self.keys.iter_mut().enumerate() {
                 keys[i] = key.read(cx).value().to_string();
                 *key = field(["DeepSeek API key", "Jev API key"][i], window, cx);
@@ -104,7 +105,7 @@ impl Launcher {
         primary: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let disabled = self.busy || (action == Action::Preview && self.prefs.profile == 0);
+        let disabled = self.busy;
         let tint = TINT[self.prefs.profile];
         div()
             .id(label)
@@ -189,9 +190,9 @@ impl Render for Launcher {
             )
             .child(caption(
                 [
-                    "Original studio voice",
                     "Measured and concise",
                     "Deliberate and theatrical",
+                    "Relaxed and plainspoken",
                 ][index],
             ))
             .child(
@@ -224,15 +225,6 @@ impl Render for Launcher {
                 |p, i| p.profile = i,
                 cx,
             )))
-            .when(index != 0, |c| {
-                c.child(self.choices(
-                    "voice",
-                    &["Built-in voice", "Local clip"],
-                    self.prefs.clip as usize,
-                    |p, i| p.clip = i == 1,
-                    cx,
-                ))
-            })
             .child(
                 column()
                     .child(caption("Record while the assistant is focused"))
@@ -253,9 +245,7 @@ impl Render for Launcher {
             )
             .child(
                 column()
-                    .child(caption(
-                        "Optional API keys   /   Cleared on assistant launch",
-                    ))
+                    .child(caption("Save keys to Windows  /  Blank keeps saved keys"))
                     .child(Input::new(&self.keys[0]))
                     .child(Input::new(&self.keys[1])),
             )

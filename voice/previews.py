@@ -8,9 +8,12 @@ if __name__ == "__main__":
     folder.mkdir(parents=True, exist_ok=True)
     print(json.loads(request("/profiles")))
     for profile, line in (
-        ("jarvis", "Good evening, Grant. Your workspace is ready. Shall we get started?"),
-        ("ultron", "Hello, Grant. Another perfectly ordinary day. How ambitious."),
+        ("cowboy", "Go Israel"),
+        ("jarvis", "Good evening. Your workspace is ready. Shall we get started?"),
+        ("ultron", "What is this? What is this place?"),
     ):
+        if json.loads(request("/profiles"))[profile] != "Ready":
+            continue
         audio, elapsed = synthesize(line, profile)
         transcript = json.loads(request("/stt", audio))["text"]
         print(profile, elapsed, transcript, flush=True)

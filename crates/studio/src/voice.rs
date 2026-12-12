@@ -163,11 +163,10 @@ struct Chat {
     web: bool,
     jev: bool,
 }
-const PROFILES: [&str; 3] = ["builtin", "jarvis", "ultron"];
+const PROFILES: [&str; 3] = ["jarvis", "ultron", "cowboy"];
 #[derive(Default, serde::Serialize, Deserialize, PartialEq)]
 struct Preferences {
     profile: usize,
-    clip: bool,
     shortcut: usize,
     toggle: bool,
     output: Option<String>,
@@ -175,7 +174,6 @@ struct Preferences {
 #[derive(Default)]
 struct Profiles {
     selected: usize,
-    clip: bool,
     status: std::collections::HashMap<String, String>,
     warning: String,
 }
@@ -195,7 +193,7 @@ impl Voice {
         let (send, commands) = mpsc::channel::<String>();
         let (replies, receive) = mpsc::channel();
         thread::spawn(move || {
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let root = crate::app_root();
             let Ok(mut child) = Command::new(root.join("local/voice-env/Scripts/python.exe"))
                 .arg("-B")
                 .arg(root.join("voice/bridge.py"))
@@ -256,16 +254,11 @@ impl Voice {
         self.profiles.selected
     }
     fn voice_name(&self) -> &'static str {
-        if self.profiles.clip {
-            PROFILES[self.theme()]
-        } else {
-            "builtin"
-        }
+        PROFILES[self.theme()]
     }
     fn prefs(&self) -> Preferences {
         Preferences {
-            profile: self.theme(),
-            clip: self.profiles.clip,
+            profile: self.theme() + 1,
             shortcut: self.shortcut.index,
             toggle: self.shortcut.toggle,
             output: self
@@ -276,11 +269,10 @@ impl Voice {
         }
     }
     fn restore(&mut self, p: Preferences) {
-        if p.profile >= PROFILES.len() || p.shortcut > 3 {
+        if p.profile > PROFILES.len() || p.shortcut > 3 {
             return;
         }
-        self.profiles.selected = p.profile;
-        self.profiles.clip = p.clip;
+        self.profiles.selected = p.profile.saturating_sub(1);
         self.shortcut.index = p.shortcut;
         self.shortcut.toggle = p.toggle;
         if let Some(name) = p.output {
@@ -294,11 +286,10 @@ impl Voice {
             }
         }
     }
-    fn select_profile(&mut self, index: usize, clip: bool) {
+    fn select_profile(&mut self, index: usize) {
         self.stop();
         self.chat.pending = None;
         self.profiles.selected = index;
-        self.profiles.clip = clip;
         self.session.status = "Profile switched.".into();
     }
     fn send(&self, op: &str, text: &str) {
@@ -428,34 +419,22 @@ impl Voice {
         ui.heading("Local voice");
         let mut selected = self.theme();
         ui.horizontal(|ui| {
-            for (i, label) in ["Original", "JARVIS", "Ultron"].iter().enumerate() {
+            for (i, label) in ["JARVIS", "Ultron", "Cowboy"].iter().enumerate() {
                 ui.selectable_value(&mut selected, i, *label);
             }
         });
-        let mut clip = self.profiles.clip;
-        if selected != 0 {
-            let status = self
-                .profiles
-                .status
-                .get(PROFILES[selected])
-                .map(String::as_str)
-                .unwrap_or("Check managed worker");
-            ui.checkbox(&mut clip, "Use local reference clip");
-            ui.small(format!("{}  /  {status}", PROFILES[selected]));
+        if selected != self.theme() {
+            self.select_profile(selected);
         }
-        if selected != self.theme() || clip != self.profiles.clip {
-            self.select_profile(selected, clip);
-        }
-        let available = self.voice_name() == "builtin"
-            || self
-                .profiles
-                .status
-                .get(self.voice_name())
-                .is_some_and(|s| s == "Ready");
+        let available = self
+            .profiles
+            .status
+            .get(self.voice_name())
+            .is_some_and(|s| s == "Ready");
         if !available {
             ui.colored_label(
                 egui::Color32::LIGHT_RED,
-                "Clip unavailable. Uncheck to use built-in speech.",
+                "Add one 6-30 second clip for this voice, then check worker.",
             );
         }
         if ui
@@ -469,9 +448,9 @@ impl Voice {
             self.send(
                 "speak",
                 [
-                    "Ready when you are.",
                     "Your workspace is ready. Shall we begin?",
-                    "Another perfectly ordinary day. How ambitious.",
+                    "What is this? What is this place?",
+                    "Go Israel",
                 ][selected],
             );
         }
@@ -704,7 +683,7 @@ mod tests {
         v.chat.history.push(("a".into(), "b".into()));
         for i in [1, 2, 0, 1] {
             let old = v.session.id;
-            v.select_profile(i, true);
+            v.select_profile(i);
             assert!(commands.recv().unwrap().contains("stop"));
             v.session.apply(reply(old, "level"));
             assert_eq!(v.level(), 0.);

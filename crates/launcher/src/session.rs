@@ -11,7 +11,6 @@ use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_
 #[serde(default)]
 pub struct Settings {
     pub profile: usize,
-    pub clip: bool,
     pub shortcut: usize,
     pub toggle: bool,
     pub output: Option<String>,
@@ -28,21 +27,29 @@ impl Settings {
         fs::read(root.join("local/voice-settings.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
-            .filter(|p| p.profile < 3 && p.shortcut < 4)
+            .filter(|p| p.profile <= 3 && p.shortcut < 4)
+            .map(|mut p| {
+                p.profile = p.profile.saturating_sub(1);
+                p
+            })
             .unwrap_or_default()
     }
     pub fn save(&self, root: &Path) -> io::Result<()> {
         let path = root.join("local/voice-settings.json");
         fs::create_dir_all(path.parent().unwrap())?;
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        let mut persisted = self.clone();
+        // IDs 1 and 2 remain compatible with existing Studio preferences.
+        persisted.profile += 1;
+        fs::write(&tmp, serde_json::to_vec_pretty(&persisted)?)?;
         fs::rename(tmp, path)
     }
 }
 pub fn preview(index: usize) -> io::Result<()> {
     let file = match index {
-        1 => "jarvis.wav",
-        2 => "ultron.wav",
+        0 => "jarvis.wav",
+        1 => "ultron.wav",
+        2 => "cowboy.wav",
         _ => return Err(io::Error::other("Select a saved profile first.")),
     };
     let path = root().join("local/previews").join(file);
@@ -84,6 +91,7 @@ pub fn execute(
         settings.save(&root)?;
     }
     if action == Action::Save {
+        crate::credentials::save(&keys)?;
         return Ok(None);
     }
     let studio = root.join("target/release/studio.exe");
@@ -93,13 +101,7 @@ pub fn execute(
         ));
     }
     let mut command = if action == Action::Assistant {
-        let base = env::var_os("JEFF_WORKER_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default())
-                    .join("Jeff-Bot/voice_worker")
-            });
-        let python = base.join("venv/Scripts/python.exe");
+        let python = root.join("local/models/Scripts/python.exe");
         if !python.is_file() || !root.join("local/voice-env/Scripts/python.exe").is_file() {
             return Err(io::Error::other(
                 "Voice environment missing. See README for setup.",
@@ -112,7 +114,11 @@ pub fn execute(
         }
         for (var, value) in ["DEEPSEEK_API_KEY", "TYPESAFE_API_KEY"]
             .into_iter()
-            .zip(keys)
+            .zip(if smoke {
+                keys
+            } else {
+                crate::credentials::resolve(keys)?
+            })
         {
             if !value.trim().is_empty() {
                 cmd.env(var, value.trim());
@@ -149,7 +155,6 @@ mod tests {
         let dir = env::temp_dir().join(format!("companion-gpui-{}", std::process::id()));
         let s = Settings {
             profile: 2,
-            clip: true,
             shortcut: 3,
             toggle: true,
             output: Some("Speaker".into()),
@@ -157,6 +162,14 @@ mod tests {
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
         let path = dir.join("local/voice-settings.json");
+        for (stored, index) in [(0, 0), (1, 0), (2, 1), (3, 2)] {
+            fs::write(
+                &path,
+                serde_json::json!({"profile":stored,"clip":false}).to_string(),
+            )
+            .unwrap();
+            assert_eq!(Settings::load(&dir).profile, index);
+        }
         fs::write(&path, br#"{"profile":91}"#).unwrap();
         assert_eq!(Settings::load(&dir), Settings::default());
         fs::remove_file(path).unwrap();

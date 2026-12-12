@@ -86,8 +86,7 @@ impl Panel {
         }
     }
     fn submit(&mut self, write: bool) {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../../local/look-{}.json", self.slot));
+        let path = crate::app_root().join(format!("local/look-{}.json", self.slot));
         let save = write.then_some(self.settings);
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);

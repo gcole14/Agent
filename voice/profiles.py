@@ -3,7 +3,7 @@ import asyncio
 from pathlib import Path
 
 CLIPS = Path(__file__).resolve().parents[1] / "local" / "voices"
-NAMES = ("jarvis", "ultron")
+NAMES = ("jarvis", "ultron", "cowboy")
 
 
 def reference(name, directory, inspect):
@@ -48,9 +48,9 @@ def install(server):
 
     @server.app.post("/profile-tts", dependencies=[Depends(server._verify_auth)])
     async def profile_tts(req: server.TTSRequest):
-        name = req.voice or "builtin"
+        name = req.voice or "jarvis"
         try:
-            path = None if name == "builtin" else reference(name, CLIPS, soundfile.info)
+            path = reference(name, CLIPS, soundfile.info)
         except (RuntimeError, OSError, ValueError) as error:
             raise HTTPException(422, "Reference unavailable") from error
         async with server._gpu_lock:

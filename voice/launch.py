@@ -6,8 +6,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
-worker = Path(os.getenv("JEFF_WORKER_DIR", Path.home() / "Jeff-Bot/voice_worker"))
-python = worker / "venv/Scripts/python.exe"
+python = root / "local/models/Scripts/python.exe"
 helper = root / "local/voice-env/Scripts/python.exe"
 if not python.exists() or not helper.exists():
     sys.exit("Local voice environments missing. See README, Local voice.")

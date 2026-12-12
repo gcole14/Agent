@@ -28,7 +28,7 @@ class FakeOutput:
 
 class BridgeTests(unittest.TestCase):
     def test_all_playback_uses_selected_device(self):
-        with patch("bridge.play") as playback, patch("bridge.request", return_value=b"audio"), patch("bridge.emit"), patch("chat.ask") as ask:
+        with patch.dict("os.environ", {"COMPANION_MANAGED":"1"}), patch("bridge.play") as playback, patch("bridge.request", return_value=b"audio"), patch("bridge.emit"), patch("chat.ask") as ask:
             ask.side_effect = lambda cmd,cancel,report,synth,player: player(b"chat",cancel,report)
             for op in ("tone","ask","speak"):
                 bridge.run({"op":op,"text":"Hello","output":5,"id":1},threading.Event(),threading.Event())

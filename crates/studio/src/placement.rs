@@ -166,9 +166,7 @@ fn write_placement(path: &Path, saved: &SavedPlacement) -> std::io::Result<()> {
 }
 
 fn placement_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../local")
-        .join("placement.json")
+    crate::app_root().join("local").join("placement.json")
 }
 
 type Rect = (i32, i32, u32, u32);

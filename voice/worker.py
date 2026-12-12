@@ -1,7 +1,6 @@
-"""Managed loopback-only model host. No edits to the existing Jeff worker."""
+"""Managed loopback-only model host."""
 import asyncio
 import os
-import logging
 from pathlib import Path
 import socket
 import sys
@@ -21,6 +20,12 @@ async def session(app, verify):
                     await task
                     raise RuntimeError("Model startup failed")
                 await asyncio.sleep(0.1)
+            if verify:
+                import host
+                seed = await asyncio.to_thread(host._generate_wav_sync,
+                    "The blue window is open. Please review the project notes. The workspace is ready for another day.", None)
+                for profile in profiles.NAMES:
+                    (profiles.CLIPS / (profile + ".wav")).write_bytes(seed)
             commands = [
                 [str(Path("local/voice-env/Scripts/python.exe").resolve()), "-B", "voice/probe.py"],
                 ["cargo", "test", "-p", "studio", "local_voice_contract", "--", "--ignored"],
@@ -41,14 +46,15 @@ async def session(app, verify):
 
 
 if __name__ == "__main__":
-    root = Path(os.environ.get("JEFF_WORKER_DIR", Path.home() / "Jeff-Bot/voice_worker"))
-    sys.path.insert(0, str(root))
-    sys.dont_write_bytecode = True
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ["TRANSFORMERS_OFFLINE"] = "1"
-    os.environ["VOICES_DIR"] = str(Path(__file__).resolve().parent / "builtin-only")
-    os.environ["STT_DEFAULT_PROMPT"] = ""
-    import server
+    import secrets
+    os.environ["VOICE_WORKER_TOKEN"] = secrets.token_urlsafe(32)
+    if "--setup" not in sys.argv:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    import host as server
+    if "--setup" in sys.argv:
+        server.load()
+        sys.exit(0)
     import profiles
     if "--verify" in sys.argv:
         import tempfile
@@ -58,8 +64,6 @@ if __name__ == "__main__":
     profiles.install(server)
     app = server.app
     os.environ["COMPANION_MANAGED"] = "1"
-    # The stock worker includes transcripts in its info messages.
-    logging.getLogger("jeff-voice-worker").setLevel(logging.WARNING)
     print("Loading cached voice models on this PC...", flush=True)
     try:
         sys.exit(asyncio.run(session(app, "--verify" in sys.argv)))

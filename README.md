@@ -4,15 +4,21 @@ A Windows desktop assistant for a second monitor. The character stays responsive
 
 Start with [architecture](docs/ARCHITECTURE.md), [character direction](docs/CHARACTER.md), [runtime contract](docs/RUNTIME.md) and the [delivery plan](tasks/ROADMAP.md). The [first assignment](tasks/001-viewer.md) is a standalone visual proof.
 
+## Windows GPU setup
+
+Extract the private Companion ZIP to a permanent writable folder on Windows x64 and double-click Setup.cmd. Keep the entire folder together. Setup checks for NVIDIA drivers, uses bundled uv to find or download Python 3.11, installs separate helper and CUDA 12.8 inference environments, downloads Whisper and Chatterbox, runs a GPU smoke test, and creates a desktop shortcut. Allow several GB of downloads and free disk space. Setup can be rerun after a failure. AMD, Intel and CPU inference are unsupported. After setup, the local voice engine works offline.
+
+To build the private kit from source, install uv, build both release executables and run `python voice/package_windows.py`. The ZIP in local/ contains three MP3 references and WAV previews. Only share with permission for all included voices. Settings, provider credentials, logs and the model cache are excluded. For a development checkout, run Setup.cmd --test with uv on PATH to skip shortcut creation and interactive launch.
+
 ## Desktop launcher
 
 Open the local Companion shortcut or double-click `target/release/companion.exe` for the native Windows GPUI launcher. Build both programs with `cargo build --release -p studio -p companion`. The launcher opens Studio in a separate process. Voice sessions also use the existing local Python worker environments. Older shortcuts through Companion.pyw still work.
 
 Run `target\release\companion.exe --check` for a brief window check or `target\release\companion.exe --check-session` to load the local models, run the 40-frame Studio smoke test and exit without recording.
 
-Choose a profile, local clip preference, shortcut and tap mode. Save stores only the non-secret preferences. Play sample uses a previously generated WAV through Windows default output. Studio opens the renderer alone. Launch assistant starts both local models and the voice window. The masked DeepSeek and Jev fields are optional and apply to the launched process only. Close the voice window to release the models. The startup log is local/session.log.
+Choose a profile, shortcut and tap mode. Save writes preferences to local/voice-settings.json and nonblank keys to the current Windows account's Credential Manager. Blank fields preserve saved values. To remove a key, delete Companion/DeepSeek or Companion/Jev under Windows Credentials. Play sample uses a previously generated WAV through Windows default output. Studio opens the renderer alone. Launch assistant starts both local models and the voice window. The masked DeepSeek and Jev fields are optional. Launch without Save to override a stored key for one session. Close the voice window to release the models. The startup log is local/session.log.
 
-Tab hides or restores the controls on the pure black canvas. F11 toggles fullscreen. Starting a recording restores the panel. To regenerate the private WAV samples from the reference clips on this PC, run the Jeff worker virtual environment's Python executable with `-B voice/worker.py --previews`. These files live under local/previews and stay out of version control.
+Tab hides or restores the controls on the pure black canvas. F11 toggles fullscreen. Starting a recording restores the panel. To regenerate the private WAV samples from the reference clips on this PC, run `local/models/Scripts/python.exe -B voice/worker.py --previews`. These files live under local/previews and stay out of version control.
 
 ## Foundation
 
@@ -22,7 +28,7 @@ Working name and package names are provisional. The two user-supplied images in 
 
 ## Local voice
 
-Run `python voice/launch.py` from the repository root. Allow time for the cached Chatterbox and Whisper models to load. The launcher builds the release studio, starts a separate local worker on a private loopback port with the built-in voice, then opens the voice panel. Close the studio to shut down the managed worker. The default studio and scripted demo never start the audio helper. Use Ctrl+Space by default or select F8, F9 or F10 while the voice window is focused. The status shows press and release events. Tap to toggle lets you press once to start and once to finish. Shortcuts are window-local. The selected key, toggle mode, output name and profile are saved in local/voice-settings.json.
+Run `python voice/launch.py` from the repository root. Allow time for the cached Chatterbox and Whisper models to load. The launcher builds the release studio, starts a separate local worker on a private loopback port with JARVIS as the default, then opens the voice panel. Close the studio to shut down the managed worker. The default studio and scripted demo never start the audio helper. Use Ctrl+Space by default or select F8, F9 or F10 while the voice window is focused. The status shows press and release events. Tap to toggle lets you press once to start and once to finish. Shortcuts are window-local. The selected key, toggle mode, output name and profile are saved in local/voice-settings.json.
 
 - With the voice panel focused, hold Ctrl+Space, wait for Listening, speak, then release. Alternatively click Record, speak, then click Finish and transcribe. Check the displayed input name and green Mic input meter while talking. The separate audio helper reads the default input for up to 15 seconds. A successful transcript replaces the text in the editor.
 - Select Audio output and click Test sound to check the route without calling a model. Read aloud and spoken answers use that same device. If the saved device is absent, the studio uses Windows default.
@@ -31,9 +37,9 @@ Run `python voice/launch.py` from the repository root. Allow time for the cached
 
 ### Switching profiles
 
-In the managed voice panel, choose Original, JARVIS or Ultron. Preview voice speaks a sample locally. Both custom styles work with the built-in voice by default. Their colors and eye shapes blend on selection. Reduced motion applies the palette immediately. The profile changes the phrasing requested from DeepSeek while preserving the same conversation and tool settings.
+Choose JARVIS, Ultron or Cowboy. Preview voice synthesizes locally. Changing profiles also changes conversational style while keeping chat history. The default is JARVIS, including when upgrading from Original.
 
-For custom speech place one authorized, clean, single-speaker recording per profile in the ignored local/voices directory. Name the files jarvis.wav and ultron.wav. MP3, FLAC and OGG are also accepted. Use 6 to 30 seconds, ideally about 15 seconds without music. Click Check worker after changing files, select the profile and enable Use local reference clip. The checkbox applies to both custom profiles. Missing, invalid or duplicate clips block reference playback. Uncheck it or select Original to return to built-in speech.
+Place one authorized single-speaker recording per profile in local/voices, named jarvis.mp3, ultron.mp3 and cowboy.mp3. WAV, FLAC and OGG are also supported by the worker. Use 6 to 30 seconds of clean speech. Click Check worker after changing files. Missing or duplicate references block playback. Regenerate saved previews after replacing clips.
 
 Switching cancels active playback, recording or generation. Completed turns remain available. Reference audio is processed locally. The managed launcher isolates voice selection. External standalone Jeff workers keep their own default voice and cannot load these profile clips through this adapter.
 
@@ -42,10 +48,6 @@ Switching cancels active playback, recording or generation. Completed turns rema
 From an interactive terminal run `python voice/launch.py --chat` to enter fresh keys at hidden prompts for this session. Skip Jev with Enter. The launcher also accepts DEEPSEEK_API_KEY and TYPESAFE_API_KEY from its environment. Keep them out of source files and chat.
 
 Click Ask DeepSeek to send the editor text and up to four completed turns to deepseek-flash. Each request can incur charges. Speak answer locally uses the current speech worker. Allow web search opts into DeepSeek hosted search and HTTPS citation links. The optional Jev setting sends the current prompt separately to TypeSafe for a positive sentiment score that can change the speaking expression. Neither service can perform local actions. Clear chat discards conversation context. Stop discards late events but cannot retract a submitted request or its charges. Local recording never automatically sends a prompt.
-- If running an existing Jeff-compatible worker, `cargo run -p studio -- --voice` connects to 127.0.0.1 on VOICE_WORKER_PORT (default 8100). It uses that worker's own voice and logging settings. The helper uses VOICE_WORKER_TOKEN from the environment when configured. The text editor stays available if the worker fails.
-
-The Windows launcher expects Python 3.11, the existing Jeff-Bot/voice_worker virtual environment under the user profile (override JEFF_WORKER_DIR if moved), and cached models. The companion helper environment was created locally. To rebuild it run `python -m venv local/voice-env` followed by `local/voice-env/Scripts/python.exe -m pip install -r voice/requirements.txt`.
-
 Run `python voice/launch.py --verify` to test both real models with generated WAV and the Rust helper connection, without opening audio devices. Run `local/voice-env/Scripts/python.exe -B voice/test_bridge.py` for offline interruption and failure tests.
 
 ## Offline assistant demo

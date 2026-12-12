@@ -554,7 +554,7 @@ impl ApplicationHandler for App {
                         .assistant
                         .voice
                         .as_ref()
-                        .map_or(0, voice::Voice::theme)
+                        .map_or(0, |v| [1, 2, 0][v.theme()])
                 } else {
                     0
                 };
@@ -691,6 +691,18 @@ impl ApplicationHandler for App {
         el.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 }
+fn app_root() -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.ancestors()
+                .find(|dir| dir.ends_with("target"))?
+                .parent()
+                .map(std::path::Path::to_owned)
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke");
     let mut app = App::new(smoke);
