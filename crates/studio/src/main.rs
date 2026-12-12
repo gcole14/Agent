@@ -1,3 +1,4 @@
+mod panel;
 use companion_core::{EXPRESSIONS, Expression};
 use std::{sync::Arc, time::Instant};
 use wgpu::util::DeviceExt;
@@ -18,11 +19,13 @@ struct Uniform {
     size: [f32; 2],
     time: f32,
     yaw: f32,
-    weights: [f32; 4],
+    weights: [f32; 12],
     gaze: [f32; 2],
     pad: [f32; 2],
+    knobs: [f32; 8],
 }
 struct Renderer {
+    gui: egui_wgpu::Renderer,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -72,7 +75,7 @@ impl Renderer {
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
+            view_formats: vec![format.remove_srgb_suffix()],
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
@@ -80,12 +83,14 @@ impl Renderer {
             size: [config.width as f32, config.height as f32],
             time: 0.,
             yaw: 0.,
-            weights: [0.; 4],
+            weights: [0.; 12],
             gaze: [0., 0.],
             pad: [0.; 2],
+            knobs: panel::Preset::default().knobs,
         };
         let (pipeline, bind, buffer) = resources(&device, format, uniform);
         Ok(Self {
+            gui: egui_wgpu::Renderer::new(&device, format.remove_srgb_suffix(), None, 1, false),
             surface,
             device,
             queue,
@@ -95,7 +100,12 @@ impl Renderer {
             config,
         })
     }
-    fn draw(&mut self, w: &Window, u: Uniform) -> Result<(), String> {
+    fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        out: egui::FullOutput,
+        u: Uniform,
+    ) -> Result<(), String> {
         self.queue
             .write_buffer(&self.buffer, 0, bytemuck::bytes_of(&u));
         let frame = self
@@ -128,9 +138,45 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        self.queue.submit(Some(enc.finish()));
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.config.width, self.config.height],
+            pixels_per_point: out.pixels_per_point,
+        };
+        let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+        for (id, delta) in &out.textures_delta.set {
+            self.gui
+                .update_texture(&self.device, &self.queue, *id, delta);
+        }
+        let cmds = self
+            .gui
+            .update_buffers(&self.device, &self.queue, &mut enc, &jobs, &screen);
+        let overlay = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.config.format.remove_srgb_suffix()),
+            ..Default::default()
+        });
+        {
+            let mut pass = enc
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &overlay,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            self.gui.render(&mut pass, &jobs, &screen);
+        }
+        self.queue
+            .submit(cmds.into_iter().chain(Some(enc.finish())));
+        for id in &out.textures_delta.free {
+            self.gui.free_texture(id);
+        }
         frame.present();
-        let _ = w;
+
         Ok(())
     }
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -141,7 +187,7 @@ impl Renderer {
         }
     }
 }
-fn blend(weights: &mut [f32; 4], pose: usize, dt: f32) {
+fn blend(weights: &mut [f32; 12], pose: usize, dt: f32) {
     let alpha = 1. - (-dt / 0.18).exp();
     for (i, w) in weights.iter_mut().enumerate() {
         *w += (f32::from(i + 1 == pose) - *w) * alpha;
@@ -150,9 +196,10 @@ fn blend(weights: &mut [f32; 4], pose: usize, dt: f32) {
 struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
-    start: Instant,
+    clock: f32,
+    panel: Option<panel::Panel>,
     pose: usize,
-    weights: [f32; 4],
+    weights: [f32; 12],
     last: Instant,
     smoke: bool,
     frames: u32,
@@ -166,9 +213,10 @@ impl App {
         Self {
             window: None,
             renderer: None,
-            start: Instant::now(),
+            clock: 0.,
+            panel: None,
             pose: 0,
-            weights: [0.; 4],
+            weights: [0.; 12],
             last: Instant::now(),
             smoke,
             frames: 0,
@@ -181,7 +229,7 @@ impl App {
     fn title(&self) {
         if let Some(w) = &self.window {
             w.set_title(&format!(
-                "Companion Studio — {} | 1–5 expression · R reset · F11 fullscreen · Esc exit",
+                "Companion Studio - {} | Tab controls | Arrows cycle | R reset | F11 fullscreen | Esc exit",
                 name(EXPRESSIONS[self.pose])
             ))
         }
@@ -194,7 +242,14 @@ fn name(e: Expression) -> &'static str {
         Expression::Listening => "Listening",
         Expression::Curious => "Curious",
         Expression::Thinking => "Thinking",
-        _ => "Calm",
+        Expression::Unsure => "Unsure",
+        Expression::Delighted => "Delighted",
+        Expression::Startled => "Startled",
+        Expression::Angry => "Angry",
+        Expression::Deflated => "Deflated",
+        Expression::Bored => "Bored",
+        Expression::Sleeping => "Sleeping",
+        Expression::Sad => "Sad",
     }
 }
 impl ApplicationHandler for App {
@@ -209,6 +264,7 @@ impl ApplicationHandler for App {
         match pollster::block_on(Renderer::new(w.clone())) {
             Ok(r) => {
                 self.renderer = Some(r);
+                self.panel = Some(panel::Panel::new(&w));
                 self.window = Some(w);
                 self.title()
             }
@@ -220,6 +276,27 @@ impl ApplicationHandler for App {
     }
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.window.as_ref().is_none_or(|w| w.id() != id) {
+            return;
+        }
+        let panel = self.panel.as_mut().unwrap();
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.physical_key == PhysicalKey::Code(KeyCode::Tab)
+        {
+            if key.state == ElementState::Pressed && !key.repeat {
+                panel.open = !panel.open;
+            }
+            return;
+        }
+        let response = panel
+            .state
+            .on_window_event(self.window.as_ref().unwrap(), &event);
+        if panel.open
+            && response.consumed
+            && matches!(
+                event,
+                WindowEvent::CursorMoved { .. } | WindowEvent::KeyboardInput { .. }
+            )
+        {
             return;
         }
         match event {
@@ -263,33 +340,33 @@ impl ApplicationHandler for App {
                             }
                         }
                     }
-                    KeyCode::Digit1 => {
-                        self.pose = 0;
-                        self.title()
-                    }
-                    KeyCode::Digit2 => {
-                        self.pose = 1;
-                        self.title()
-                    }
-                    KeyCode::Digit3 => {
-                        self.pose = 2;
-                        self.title()
-                    }
-                    KeyCode::Digit4 => {
-                        self.pose = 3;
-                        self.title()
-                    }
-                    KeyCode::Digit5 => {
-                        self.pose = 4;
-                        self.title()
-                    }
+
+                    KeyCode::ArrowLeft => panel.settings.pose = (panel.settings.pose + 12) % 13,
+                    KeyCode::ArrowRight => panel.settings.pose = (panel.settings.pose + 1) % 13,
                     KeyCode::KeyR => {
-                        self.pose = 0;
+                        panel.settings = Default::default();
                         self.cursor = [0.; 2];
                         self.gaze = [0.; 2];
-                        self.title()
                     }
-                    _ => (),
+                    _ => {
+                        if let Some(i) = [
+                            KeyCode::Digit1,
+                            KeyCode::Digit2,
+                            KeyCode::Digit3,
+                            KeyCode::Digit4,
+                            KeyCode::Digit5,
+                            KeyCode::Digit6,
+                            KeyCode::Digit7,
+                            KeyCode::Digit8,
+                            KeyCode::Digit9,
+                            KeyCode::Digit0,
+                        ]
+                        .iter()
+                        .position(|k| *k == code)
+                        {
+                            panel.settings.pose = i;
+                        }
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -299,21 +376,38 @@ impl ApplicationHandler for App {
                 let dt = self.last.elapsed().as_secs_f32().min(0.1);
                 self.last = Instant::now();
                 let size = self.window.as_ref().unwrap().inner_size();
-                let target = self.cursor;
+                let output = panel.ui(self.window.as_ref().unwrap());
+                let ctx = panel.state.egui_ctx().clone();
+                let settings = panel.settings;
+                if settings.pose != self.pose {
+                    self.pose = settings.pose;
+                    self.title();
+                }
+                if settings.reduced {
+                    self.gaze = [0.; 2];
+                } else {
+                    self.clock += dt * settings.knobs[7];
+                }
+                let target = if settings.reduced {
+                    [0.; 2]
+                } else {
+                    self.cursor
+                };
                 let alpha = 1.0f32 - (-dt / 0.09f32).exp();
                 self.gaze[0] += (target[0] - self.gaze[0]) * alpha;
                 self.gaze[1] += (target[1] - self.gaze[1]) * alpha;
                 blend(&mut self.weights, self.pose, dt);
                 let u = Uniform {
                     size: [size.width as f32, size.height as f32],
-                    time: self.start.elapsed().as_secs_f32(),
-                    yaw: self.gaze[0] * 0.24,
+                    time: if settings.reduced { 1. } else { self.clock },
+                    yaw: self.gaze[0] * 0.24 * settings.knobs[6],
                     weights: self.weights,
                     gaze: self.gaze,
-                    pad: [0.; 2],
+                    pad: [f32::from(settings.reduced), 0.],
+                    knobs: settings.knobs,
                 };
                 if let Some(r) = &mut self.renderer
-                    && let Err(e) = r.draw(self.window.as_ref().unwrap(), u)
+                    && let Err(e) = r.draw(&ctx, output, u)
                 {
                     self.error = Some(e);
                     el.exit();
@@ -321,8 +415,7 @@ impl ApplicationHandler for App {
                 }
                 self.frames += 1;
                 if self.smoke && self.frames == 20 {
-                    self.pose = (self.pose + 1) % 5;
-                    self.title()
+                    self.panel.as_mut().unwrap().settings.pose = 11;
                 }
                 if self.smoke && self.frames >= 40 {
                     el.exit()
@@ -370,7 +463,7 @@ mod tests {
     }
     #[test]
     fn damped_step_is_continuous_and_bounded() {
-        let mut a = [0.; 4];
+        let mut a = [0.; 12];
         let mut b = a;
         for _ in 0..60 {
             blend(&mut a, 4, 1. / 60.);

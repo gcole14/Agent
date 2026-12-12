@@ -10,6 +10,11 @@ wgpu = "24.0"
 winit = "0.30"
 pollster = "0.4"
 bytemuck = { version = "1.21", features = ["derive"] }
+egui = "0.31"
+egui-wgpu = "0.31"
+serde_json = "1"
+egui-winit = { version = "0.31", default-features = false }
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 png = "0.17"

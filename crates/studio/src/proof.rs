@@ -11,7 +11,13 @@ fn art_proof() {
     let (pipeline, bind, buffer) = resources(&device, format, bytemuck::Zeroable::zeroed());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../captures");
     std::fs::create_dir_all(&dir).unwrap();
-    for (width, height, count) in [(1280u32, 720, 5), (720, 1280, 5), (256, 320, 90)] {
+    let mut sheet = vec![255u8; 5 * 192 * 3 * 240 * 4];
+    for (width, height, count) in [
+        (192, 240, 13),
+        (1280u32, 720, 13),
+        (720, 1280, 13),
+        (256, 320, 90),
+    ] {
         let size = Extent3d {
             width,
             height,
@@ -34,7 +40,7 @@ fn art_proof() {
             usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mut clip = (count > 5).then(|| {
+        let mut clip = (count > 13).then(|| {
             let mut e = png::Encoder::new(
                 std::fs::File::create(dir.join("motion.png")).unwrap(),
                 width,
@@ -45,13 +51,14 @@ fn art_proof() {
             e.set_frame_delay(1, 30).unwrap();
             e.write_header().unwrap()
         });
-        let mut weights = [0.; 4];
+        let mut weights = [0.; 12];
         for frame in 0..count {
             let t = frame as f32 / 30.;
             let mut u: Uniform = bytemuck::Zeroable::zeroed();
+            u.knobs = panel::Preset::default().knobs;
             u.size = [width as f32, height as f32];
-            u.time = if count == 5 { 1. } else { 3.6 + t };
-            if count == 5 {
+            u.time = if count == 13 { 1. } else { 3.6 + t };
+            if count == 13 {
                 blend(&mut weights, frame, 10.);
             } else {
                 blend(
@@ -65,7 +72,7 @@ fn art_proof() {
                 );
             }
             u.weights = weights;
-            u.yaw = if count == 5 {
+            u.yaw = if count == 13 {
                 0.
             } else {
                 0.21 * (t * std::f32::consts::TAU / 3.).sin()
@@ -120,6 +127,15 @@ fn art_proof() {
                 .flat_map(|r| r[..width as usize * 4].iter().copied())
                 .collect();
             read.unmap();
+            if width == 192 {
+                let col = frame % 5;
+                let row = frame / 5;
+                for (line, src) in pixels.chunks(192 * 4).enumerate() {
+                    let offset =
+                        ((row * 240 + line) * 960 + col * 192 + if row == 2 { 192 } else { 0 }) * 4;
+                    sheet[offset..offset + src.len()].copy_from_slice(src);
+                }
+            }
             let mut ink = 0;
             for (index, rgba) in pixels.as_chunks::<4>().0.iter().enumerate() {
                 if rgba[..3].iter().any(|&c| c < 240) {
@@ -147,4 +163,15 @@ fn art_proof() {
                 .unwrap();
         }
     }
+    let mut encoder = png::Encoder::new(
+        std::fs::File::create(dir.join("expressions.png")).unwrap(),
+        960,
+        720,
+    );
+    encoder.set_color(png::ColorType::Rgba);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&sheet)
+        .unwrap();
 }
