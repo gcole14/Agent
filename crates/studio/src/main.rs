@@ -30,6 +30,15 @@ struct Uniform {
     pad: [f32; 2],
     knobs: [f32; 8],
 }
+fn surface_size(size: PhysicalSize<u32>, limit: u32) -> PhysicalSize<u32> {
+    let longest = size.width.max(size.height).max(1);
+    let scale = f64::from(limit.min(longest)) / f64::from(longest);
+    PhysicalSize::new(
+        ((size.width as f64 * scale).round() as u32).max(1),
+        ((size.height as f64 * scale).round() as u32).max(1),
+    )
+}
+
 struct Renderer {
     gui: egui_wgpu::Renderer,
     surface: wgpu::Surface<'static>,
@@ -59,14 +68,19 @@ impl Renderer {
                 &wgpu::DeviceDescriptor {
                     label: Some("studio device"),
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::downlevel_defaults(),
+                    // The downlevel profile alone caps surfaces at 2048, even on desktop GPUs.
+                    required_limits: wgpu::Limits::downlevel_defaults()
+                        .using_resolution(adapter.limits()),
                     memory_hints: wgpu::MemoryHints::MemoryUsage,
                 },
                 None,
             )
             .await
             .map_err(|e| e.to_string())?;
-        let size = window.inner_size();
+        let size = surface_size(
+            window.inner_size(),
+            device.limits().max_texture_dimension_2d,
+        );
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
@@ -204,6 +218,7 @@ impl Renderer {
     }
     fn resize(&mut self, size: PhysicalSize<u32>) {
         if size.width > 0 && size.height > 0 {
+            let size = surface_size(size, self.device.limits().max_texture_dimension_2d);
             self.config.width = size.width;
             self.config.height = size.height;
             self.surface.configure(&self.device, &self.config)
@@ -581,6 +596,21 @@ impl ApplicationHandler for App {
                 if done {
                     el.exit();
                 }
+                if self.smoke && matches!(self.frames, 10 | 20 | 30) {
+                    let r = self.renderer.as_mut().unwrap();
+                    let extent = match self.frames {
+                        10 => PhysicalSize::new(2858, 1535),
+                        20 => PhysicalSize::new(3840, 2160),
+                        _ => size,
+                    };
+                    r.resize(extent);
+                    println!(
+                        "Smoke surface {}x{} (device limit {})",
+                        r.config.width,
+                        r.config.height,
+                        r.device.limits().max_texture_dimension_2d
+                    );
+                }
                 if self.smoke && self.frames == 20 {
                     self.panel.as_mut().unwrap().settings.pose = 11;
                 }
@@ -662,6 +692,22 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_sizes_and_hardware_fallback() {
+        for (w, h) in [(2858, 1535), (3840, 2160), (2160, 3840)] {
+            let s = PhysicalSize::new(w, h);
+            assert_eq!(surface_size(s, 8192), s);
+        }
+        assert_eq!(
+            surface_size(PhysicalSize::new(8192, 4096), 4096),
+            PhysicalSize::new(4096, 2048)
+        );
+        assert_eq!(
+            surface_size(PhysicalSize::new(0, 0), 4096),
+            PhysicalSize::new(1, 1)
+        );
+    }
+
     use super::*;
     #[test]
     fn expression_selection_is_five_core_presets() {
