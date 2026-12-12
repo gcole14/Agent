@@ -111,14 +111,20 @@ struct Shortcut {
     toggle: bool,
     pressed: bool,
     last: String,
+    ctrl: bool,
 }
 impl Shortcut {
     fn matches(&self, physical: &PhysicalKey, logical: &Key) -> bool {
+        if self.index == 0 {
+            return (self.ctrl || self.pressed)
+                && (*physical == PhysicalKey::Code(KeyCode::Space)
+                    || *logical == Key::Named(NamedKey::Space));
+        }
         let (code, named) = [
             (KeyCode::F8, NamedKey::F8),
             (KeyCode::F9, NamedKey::F9),
             (KeyCode::F10, NamedKey::F10),
-        ][self.index];
+        ][self.index - 1];
         *physical == PhysicalKey::Code(code) || *logical == Key::Named(named)
     }
     fn edge(&mut self, down: bool, held: bool) -> Option<bool> {
@@ -127,8 +133,8 @@ impl Shortcut {
         }
         self.pressed = down;
         self.last = format!(
-            "F{} {} received",
-            self.index + 8,
+            "{} {} received",
+            ["Ctrl+Space", "F8", "F9", "F10"][self.index],
             if down { "press" } else { "release" }
         );
         if self.toggle {
@@ -149,6 +155,8 @@ struct Chat {
 pub struct Voice {
     chat: Chat,
     shortcut: Shortcut,
+    outputs: Vec<(i32, String)>,
+    output: Option<i32>,
     session: Session,
     send: mpsc::Sender<String>,
     receive: mpsc::Receiver<Reply>,
@@ -204,17 +212,21 @@ impl Voice {
             },
             session: Session::default(),
             shortcut: Shortcut::default(),
+            outputs: Vec::new(),
+            output: None,
             send,
             receive,
             held: false,
         };
+        voice.send("outputs", "");
         voice.check();
         voice
     }
     fn send(&self, op: &str, text: &str) {
-        let _ = self
-            .send
-            .send(serde_json::json!({"id":self.session.id,"op":op,"text":text}).to_string());
+        let _ = self.send.send(
+            serde_json::json!({"id":self.session.id,"op":op,"text":text,"output":self.output})
+                .to_string(),
+        );
     }
     fn ask(&mut self, text: &str) {
         self.session
@@ -222,13 +234,23 @@ impl Voice {
         self.session.answer.clear();
         self.session.sources.clear();
         self.chat.pending = Some((self.session.id, text.into()));
-        let _=self.send.send(serde_json::json!({"id":self.session.id,"op":"ask","text":text,
+        let _=self.send.send(serde_json::json!({"id":self.session.id,"op":"ask","text":text,"output":self.output,
         "history":self.chat.history,"aloud":self.chat.aloud,"web":self.chat.web,"jev":self.chat.jev}).to_string());
     }
     fn check(&mut self) {
         self.session
             .advance(State::Working, "Checking local worker...");
         self.send("check", "");
+    }
+    pub fn modifiers(&mut self, ctrl: bool) {
+        self.shortcut.ctrl = ctrl;
+    }
+    pub fn blur(&mut self) {
+        self.shortcut.ctrl = false;
+        self.shortcut.pressed = false;
+        if self.held || matches!(self.session.state, State::Opening | State::Listening) {
+            self.stop();
+        }
     }
     pub fn matches_key(&self, physical: &PhysicalKey, logical: &Key) -> bool {
         self.shortcut.matches(physical, logical)
@@ -263,6 +285,11 @@ impl Voice {
     pub fn update(&mut self) {
         loop {
             match self.receive.try_recv() {
+                Ok(r) if r.kind == "outputs" => {
+                    if let Ok(list) = serde_json::from_str(&r.text) {
+                        self.outputs = list;
+                    }
+                }
                 Ok(r) => {
                     if r.id == self.session.id
                         && r.kind == "done"
@@ -308,16 +335,16 @@ impl Voice {
         ui.heading("Local voice");
         ui.add_enabled_ui(!self.held && !self.shortcut.pressed, |ui| {
             ui.horizontal(|ui| {
-                for i in 0..3 {
+                for (i, label) in ["Ctrl+Space", "F8", "F9", "F10"].iter().enumerate() {
                     if ui
-                        .selectable_value(&mut self.shortcut.index, i, format!("F{}", 8 + i))
+                        .selectable_value(&mut self.shortcut.index, i, *label)
                         .clicked()
                     {
                         self.shortcut.last.clear();
                     }
                 }
-                ui.checkbox(&mut self.shortcut.toggle, "Tap to toggle");
             });
+            ui.checkbox(&mut self.shortcut.toggle, "Tap to toggle");
         });
         ui.small(if !ui.input(|i| i.focused) {
             "Click this window to enable the shortcut."
@@ -347,7 +374,7 @@ impl Voice {
             );
         }
         if self.session.state == State::Playing {
-            ui.label("Playing locally");
+            ui.add(egui::ProgressBar::new(self.session.level).text("Speech output"));
         } else {
             ui.label(&self.session.status);
         }
@@ -358,6 +385,28 @@ impl Voice {
             self.stop();
         }
         ui.separator();
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.label("Audio output");
+            let selected = self
+                .outputs
+                .iter()
+                .find(|(i, _)| Some(*i) == self.output)
+                .map(|(_, n)| n.as_str())
+                .unwrap_or("Windows default");
+            egui::ComboBox::from_id_salt("output")
+                .width(ui.available_width())
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.output, None, "Windows default");
+                    for (i, name) in &self.outputs {
+                        ui.selectable_value(&mut self.output, Some(*i), name);
+                    }
+                });
+            if ui.button("Test sound").clicked() {
+                self.session.advance(State::Working, "Testing output...");
+                self.send("tone", "");
+            }
+        });
         ui.label("Transcript or text to read");
         ui.add_enabled(
             !busy,
@@ -437,18 +486,56 @@ mod tests {
     #[ignore = "requires the local voice sidecar and model worker"]
     fn local_voice_contract() {
         let mut voice = Voice::new();
-        let reply = voice
-            .receive
-            .recv_timeout(std::time::Duration::from_secs(8))
-            .unwrap();
+        let reply = loop {
+            let r = voice
+                .receive
+                .recv_timeout(std::time::Duration::from_secs(8))
+                .unwrap();
+            if r.kind != "outputs" {
+                break r;
+            }
+        };
         assert_eq!(reply.kind, "done", "{}", reply.text);
         assert!(reply.text.contains("Dictation: ready"));
         voice.session.apply(reply);
         assert_eq!(voice.session.state, State::Ready);
     }
     #[test]
+    fn focus_loss_only_cancels_capture() {
+        let (send, commands) = mpsc::channel();
+        let (_, receive) = mpsc::channel();
+        let mut voice = Voice {
+            send,
+            receive,
+            held: false,
+            shortcut: Shortcut::default(),
+            session: Session::default(),
+            chat: Chat::default(),
+            outputs: vec![],
+            output: None,
+        };
+        voice.session.advance(State::Playing, "");
+        voice.blur();
+        assert_eq!(voice.session.state, State::Playing);
+        assert!(commands.try_recv().is_err());
+        voice.press(true);
+        voice.blur();
+        assert_eq!(voice.session.state, State::Ready);
+        assert!(commands.try_recv().unwrap().contains("record"));
+        assert!(commands.try_recv().unwrap().contains("stop"));
+    }
+    #[test]
     fn shortcut_edges_and_key_fallback() {
         let mut k = Shortcut::default();
+        let space = PhysicalKey::Code(KeyCode::Space);
+        assert!(!k.matches(&space, &Key::Named(NamedKey::Space)));
+        k.ctrl = true;
+        assert!(k.matches(&space, &Key::Named(NamedKey::Space)));
+        assert_eq!(k.edge(true, false), Some(true));
+        k.ctrl = false;
+        assert!(k.matches(&space, &Key::Named(NamedKey::Space)));
+        assert_eq!(k.edge(false, true), Some(false));
+        k.index = 1;
         assert!(k.matches(&PhysicalKey::Code(KeyCode::F8), &Key::Named(NamedKey::F8)));
         assert!(k.matches(&PhysicalKey::Code(KeyCode::F7), &Key::Named(NamedKey::F8)));
         assert_eq!(k.edge(true, false), Some(true));

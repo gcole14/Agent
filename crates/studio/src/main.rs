@@ -389,9 +389,11 @@ impl ApplicationHandler for App {
             && let Some(v) = &mut panel.assistant.voice
         {
             match &event {
-                WindowEvent::Focused(false)
-                | WindowEvent::CloseRequested
-                | WindowEvent::Occluded(true) => v.stop(),
+                WindowEvent::Focused(false) | WindowEvent::Occluded(true) => v.blur(),
+                WindowEvent::CloseRequested => v.stop(),
+                WindowEvent::ModifiersChanged(modifiers) => {
+                    v.modifiers(modifiers.state().control_key())
+                }
                 WindowEvent::KeyboardInput {
                     event: key,
                     is_synthetic,

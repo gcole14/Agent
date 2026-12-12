@@ -69,7 +69,7 @@ def capture(cancel, release, report):
     if cancel.is_set():
         return None
     if release.is_set():
-        raise ValueError("Press and hold F8 until the listening indicator appears.")
+        raise ValueError("Hold the shortcut until the listening indicator appears.")
     with sd.RawInputStream(channels=1, samplerate=rate, dtype="int16", blocksize=block) as stream:
         report("listening", f"Listening on {device['name']}")
         for index in range(15 * 50):
@@ -87,13 +87,30 @@ def capture(cancel, release, report):
     if cancel.is_set():
         return None
     if len(pcm) < rate * 0.25 * 2:
-        raise ValueError("Hold F8 for at least a quarter second.")
+        raise ValueError("Hold the recording shortcut for at least a quarter second.")
     if peak < 3:
         raise ValueError("No microphone signal. Check the mic mute button and Windows input level.")
     return wav_bytes(pcm, rate)
 
 
-def play(audio, cancel, report, output=None):
+def outputs():
+    import sounddevice as sd
+    devices = sd.query_devices()
+    default = sd.default.device[1]
+    return [(i, d["name"] + (" (default)" if i == default else ""))
+            for i, d in enumerate(devices)
+            if d["max_output_channels"] and (i == default or d["hostapi"] == devices[default]["hostapi"])]
+
+
+def tone():
+    rate = 24000
+    frames = rate // 2
+    pcm = array.array("h", (int(3400 * math.sin(2*math.pi*523*i/rate)
+                                * min(1, i/300, (frames-i)/300)) for i in range(frames)))
+    return wav_bytes(pcm.tobytes(), rate)
+
+
+def play(audio, cancel, report, output=None, device=None):
     if output is None:
         import sounddevice as sd
         output = sd.RawOutputStream
@@ -103,7 +120,7 @@ def play(audio, cancel, report, output=None):
         rate = wav.getframerate()
         if cancel.is_set():
             return
-        with output(samplerate=rate, channels=wav.getnchannels(), dtype="int16",
+        with output(device=device, samplerate=rate, channels=wav.getnchannels(), dtype="int16",
                     latency="low") as stream:
             while True:
                 if cancel.is_set():
@@ -147,11 +164,19 @@ def run(command, cancel, release):
     def report(kind, text="", level=0.0):
         if not cancel.is_set():
             emit(command["id"], kind, text, level)
+    def playback(audio, token, notify):
+        try:
+            play(audio, token, notify, device=command.get("output"))
+        except Exception as exc:
+            raise ValueError(f"Playback failed. Try another audio output. {str(exc)[:75]}") from exc
     try:
         op = command["op"]
         if op == "ask":
             from chat import ask
-            ask(command, cancel, report, synthesize, play)
+            ask(command, cancel, report, synthesize, playback)
+        elif op == "tone":
+            playback(tone(), cancel, report)
+            report("done", "Test sound sent. If silent, select another output.")
         elif op == "check":
             health = json.loads(request("/health"))
             report("done", f"Speech: {health['status']} / Dictation: " +
@@ -169,7 +194,7 @@ def run(command, cancel, release):
             report("timing", f"Transcription: {round((time.monotonic()-start)*1000)} ms")
             report("transcript", text)
         elif op == "speak":
-            speak(command["text"], cancel, report)
+            speak(command["text"], cancel, report, player=playback)
     except (OSError, http.client.HTTPException):
         report("error", "Local worker unavailable. You can still type.")
     except ValueError as exc:
@@ -191,6 +216,12 @@ def main():
     try:
         for raw in sys.stdin:
             cmd = json.loads(raw)
+            if cmd["op"] == "outputs":
+                try:
+                    emit(cmd["id"], "outputs", json.dumps(outputs()))
+                except Exception:
+                    emit(cmd["id"], "outputs", "[]")
+                continue
             if cmd["op"] == "release":
                 if current == cmd["id"]:
                     release.set()

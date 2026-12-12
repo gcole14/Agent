@@ -5,7 +5,7 @@ from unittest.mock import patch
 import json
 import time
 import threading
-from bridge import capture, request, speak
+from bridge import capture, request, speak, play
 
 if __name__ == "__main__":
     health = json.loads(request("/health"))
@@ -14,6 +14,11 @@ if __name__ == "__main__":
     started = time.monotonic()
 
     def consume(audio, cancel, report):
+        levels = []
+        with patch("sounddevice.RawOutputStream") as sink:
+            play(audio, cancel, lambda kind, msg, value: levels.append(value))
+            assert sink.return_value.__enter__.return_value.write.called
+            assert max(levels) > 0.01, "Generated speech is silent"
         samples.append(audio)
         print("WAV ready at", round(1000*(time.monotonic()-started)), "ms")
 

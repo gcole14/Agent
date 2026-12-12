@@ -99,9 +99,9 @@ def ask(command, cancel, report, synth, play):
                     if not cancel.is_set():
                         report("segment", f"Speech generated in {ms} ms")
                         play(audio, cancel, report)
-                except Exception:
+                except Exception as exc:
                     voice = False
-                    report("notice", "Audio unavailable. Showing text.")
+                    report("notice", str(exc)[:145] if isinstance(exc, ValueError) else "Speech unavailable. Check the local worker and try Test sound.")
 
             # Read network deltas while one sentence plays. Bound pending playback work.
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
