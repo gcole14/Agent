@@ -149,7 +149,10 @@ def run(command, cancel, release):
             emit(command["id"], kind, text, level)
     try:
         op = command["op"]
-        if op == "check":
+        if op == "ask":
+            from chat import ask
+            ask(command, cancel, report, synthesize, play)
+        elif op == "check":
             health = json.loads(request("/health"))
             report("done", f"Speech: {health['status']} / Dictation: " +
                    ("ready" if health["stt_available"] else "unavailable"))

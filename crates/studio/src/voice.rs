@@ -6,6 +6,7 @@ use std::{
     sync::mpsc,
     thread,
 };
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 #[derive(Deserialize)]
 struct Reply {
@@ -25,6 +26,10 @@ enum State {
 }
 #[derive(Default)]
 struct Session {
+    answer: String,
+    sources: Vec<String>,
+    notice: String,
+    delighted: bool,
     id: u64,
     state: State,
     status: String,
@@ -40,12 +45,32 @@ impl Session {
         self.status = status.into();
         self.transcript = None;
         self.timing.clear();
+        self.delighted = false;
+        self.notice.clear();
     }
     fn apply(&mut self, r: Reply) {
         if r.id != self.id || self.state == State::Ready {
             return;
         }
         match r.kind.as_str() {
+            "answer" => {
+                self.answer.push_str(&r.text);
+                return;
+            }
+            "notice" => {
+                self.notice = r.text;
+                return;
+            }
+            "source" => {
+                if r.text.starts_with("https://") && !self.sources.contains(&r.text) {
+                    self.sources.push(r.text);
+                }
+                return;
+            }
+            "mood" => {
+                self.delighted = r.text == "delighted";
+                return;
+            }
             "input" if self.state == State::Listening => {
                 self.level = self.level * 0.35 + r.level.clamp(0., 1.) * 0.65;
                 return;
@@ -80,7 +105,50 @@ impl Session {
     }
 }
 
+#[derive(Default)]
+struct Shortcut {
+    index: usize,
+    toggle: bool,
+    pressed: bool,
+    last: String,
+}
+impl Shortcut {
+    fn matches(&self, physical: &PhysicalKey, logical: &Key) -> bool {
+        let (code, named) = [
+            (KeyCode::F8, NamedKey::F8),
+            (KeyCode::F9, NamedKey::F9),
+            (KeyCode::F10, NamedKey::F10),
+        ][self.index];
+        *physical == PhysicalKey::Code(code) || *logical == Key::Named(named)
+    }
+    fn edge(&mut self, down: bool, held: bool) -> Option<bool> {
+        if self.pressed == down {
+            return None;
+        }
+        self.pressed = down;
+        self.last = format!(
+            "F{} {} received",
+            self.index + 8,
+            if down { "press" } else { "release" }
+        );
+        if self.toggle {
+            down.then_some(!held)
+        } else {
+            Some(down)
+        }
+    }
+}
+#[derive(Default)]
+struct Chat {
+    history: Vec<(String, String)>,
+    pending: Option<(u64, String)>,
+    aloud: bool,
+    web: bool,
+    jev: bool,
+}
 pub struct Voice {
+    chat: Chat,
+    shortcut: Shortcut,
     session: Session,
     send: mpsc::Sender<String>,
     receive: mpsc::Receiver<Reply>,
@@ -130,7 +198,12 @@ impl Voice {
             let _ = reader.join();
         });
         let mut voice = Self {
+            chat: Chat {
+                aloud: true,
+                ..Default::default()
+            },
             session: Session::default(),
+            shortcut: Shortcut::default(),
             send,
             receive,
             held: false,
@@ -143,12 +216,30 @@ impl Voice {
             .send
             .send(serde_json::json!({"id":self.session.id,"op":op,"text":text}).to_string());
     }
+    fn ask(&mut self, text: &str) {
+        self.session
+            .advance(State::Working, "Waiting for DeepSeek...");
+        self.session.answer.clear();
+        self.session.sources.clear();
+        self.chat.pending = Some((self.session.id, text.into()));
+        let _=self.send.send(serde_json::json!({"id":self.session.id,"op":"ask","text":text,
+        "history":self.chat.history,"aloud":self.chat.aloud,"web":self.chat.web,"jev":self.chat.jev}).to_string());
+    }
     fn check(&mut self) {
         self.session
             .advance(State::Working, "Checking local worker...");
         self.send("check", "");
     }
+    pub fn matches_key(&self, physical: &PhysicalKey, logical: &Key) -> bool {
+        self.shortcut.matches(physical, logical)
+    }
+    pub fn shortcut(&mut self, down: bool) {
+        if let Some(record) = self.shortcut.edge(down, self.held) {
+            self.press(record);
+        }
+    }
     pub fn stop(&mut self) {
+        self.shortcut.pressed = false;
         self.held = false;
         self.session.advance(State::Ready, "Stopped.");
         self.send("stop", "");
@@ -172,7 +263,19 @@ impl Voice {
     pub fn update(&mut self) {
         loop {
             match self.receive.try_recv() {
-                Ok(r) => self.session.apply(r),
+                Ok(r) => {
+                    if r.id == self.session.id
+                        && r.kind == "done"
+                        && let Some((id, q)) = self.chat.pending.take()
+                        && id == r.id
+                    {
+                        self.chat.history.push((q, self.session.answer.clone()));
+                        if self.chat.history.len() > 4 {
+                            self.chat.history.remove(0);
+                        }
+                    }
+                    self.session.apply(r)
+                }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.session.state = State::Ready;
@@ -190,6 +293,7 @@ impl Voice {
         match self.session.state {
             State::Opening | State::Listening => Some(2),
             State::Working => Some(4),
+            State::Playing if self.session.delighted => Some(6),
             State::Playing => Some(1),
             State::Ready => None,
         }
@@ -202,7 +306,31 @@ impl Voice {
             *text = t;
         }
         ui.heading("Local voice");
-        ui.label("Hold F8 while speaking, or click Record and then Finish. Up to 15 seconds.");
+        ui.add_enabled_ui(!self.held && !self.shortcut.pressed, |ui| {
+            ui.horizontal(|ui| {
+                for i in 0..3 {
+                    if ui
+                        .selectable_value(&mut self.shortcut.index, i, format!("F{}", 8 + i))
+                        .clicked()
+                    {
+                        self.shortcut.last.clear();
+                    }
+                }
+                ui.checkbox(&mut self.shortcut.toggle, "Tap to toggle");
+            });
+        });
+        ui.small(if !ui.input(|i| i.focused) {
+            "Click this window to enable the shortcut."
+        } else if self.shortcut.last.is_empty() {
+            "Shortcut ready in this window."
+        } else {
+            &self.shortcut.last
+        });
+        ui.label(if self.shortcut.toggle {
+            "Tap once to record, again to finish. 15 s limit."
+        } else {
+            "Hold the selected key while talking. 15 s limit."
+        });
         let busy = self.session.state != State::Ready;
         if self.held {
             if ui.button("Finish and transcribe").clicked() {
@@ -256,9 +384,42 @@ impl Voice {
                 self.check();
             }
         });
+        ui.separator();
+        ui.heading("Ask DeepSeek");
         ui.small(
-            "Only the local speech worker receives audio or text. No assistant model is connected.",
+            "Ask sends this text and up to four previous turns to DeepSeek. Audio stays local.",
         );
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.checkbox(&mut self.chat.aloud, "Speak answer locally");
+            ui.checkbox(&mut self.chat.web, "Allow web search");
+            ui.checkbox(&mut self.chat.jev, "Send this prompt to Jev for expression");
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!text.trim().is_empty(), egui::Button::new("Ask DeepSeek"))
+                    .clicked()
+                {
+                    self.ask(text);
+                }
+                if ui.button("Clear chat").clicked() {
+                    self.chat.history.clear();
+                    self.chat.pending = None;
+                    self.session.answer.clear();
+                    self.session.sources.clear();
+                    self.session.notice.clear();
+                    text.clear();
+                }
+            });
+        });
+        if !self.session.notice.is_empty() {
+            ui.small(&self.session.notice);
+        }
+        if !self.session.answer.is_empty() {
+            ui.separator();
+            ui.label(&self.session.answer);
+        }
+        for url in &self.session.sources {
+            ui.hyperlink(url);
+        }
     }
 }
 #[cfg(test)]
@@ -284,6 +445,19 @@ mod tests {
         assert!(reply.text.contains("Dictation: ready"));
         voice.session.apply(reply);
         assert_eq!(voice.session.state, State::Ready);
+    }
+    #[test]
+    fn shortcut_edges_and_key_fallback() {
+        let mut k = Shortcut::default();
+        assert!(k.matches(&PhysicalKey::Code(KeyCode::F8), &Key::Named(NamedKey::F8)));
+        assert!(k.matches(&PhysicalKey::Code(KeyCode::F7), &Key::Named(NamedKey::F8)));
+        assert_eq!(k.edge(true, false), Some(true));
+        assert_eq!(k.edge(true, true), None);
+        assert_eq!(k.edge(false, true), Some(false));
+        k.toggle = true;
+        assert_eq!(k.edge(true, false), Some(true));
+        assert_eq!(k.edge(false, true), None);
+        assert_eq!(k.edge(true, true), Some(false));
     }
     #[test]
     fn input_levels_never_trigger_playback() {

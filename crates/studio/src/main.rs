@@ -396,9 +396,9 @@ impl ApplicationHandler for App {
                     event: key,
                     is_synthetic,
                     ..
-                } if key.physical_key == PhysicalKey::Code(KeyCode::F8) => {
+                } if v.matches_key(&key.physical_key, &key.logical_key) => {
                     if !key.repeat && (!*is_synthetic || key.state == ElementState::Released) {
-                        v.press(key.state == ElementState::Pressed);
+                        v.shortcut(key.state == ElementState::Pressed);
                     }
                     return;
                 }

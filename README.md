@@ -12,11 +12,17 @@ Working name and package names are provisional. The two user-supplied images in 
 
 ## Local voice
 
-Run `python voice/launch.py` from the repository root. Allow time for the cached Chatterbox and Whisper models to load. The launcher builds the release studio, starts a separate local worker on a private loopback port with the built-in voice, then opens the voice panel. Close the studio to shut down the managed worker. The default studio and scripted demo never start the audio helper.
+Run `python voice/launch.py` from the repository root. Allow time for the cached Chatterbox and Whisper models to load. The launcher builds the release studio, starts a separate local worker on a private loopback port with the built-in voice, then opens the voice panel. Close the studio to shut down the managed worker. The default studio and scripted demo never start the audio helper. Select F8, F9 or F10 while the voice window is focused. The status shows press and release events. Tap to toggle lets you press once to start and once to finish. Shortcuts are window-local and reset at launch.
 
 - With the voice panel focused, hold F8, wait for Listening, speak, then release. Alternatively click Record, speak, then click Finish and transcribe. Check the displayed input name and green Mic input meter while talking. The separate audio helper reads the default input for up to 15 seconds. A successful transcript replaces the text in the editor.
 - Edit the text or type your own and click Read aloud. Stop interrupts playback. F8 also interrupts and requests a new recording. Switching to Studio with F2 or losing focus cancels voice work. Already running model inference can finish but its stale result is discarded.
-- This is a local dictation and speech preview. No chat model, live computer control, or wake word is enabled. Device audio is buffered in memory. The managed worker suppresses its normal transcript info logs.
+- Recording and Read aloud are local. The managed worker suppresses its normal transcript info logs. There is no wake word or computer control.
+
+### Optional online answers
+
+From an interactive terminal run `python voice/launch.py --chat` to enter fresh keys at hidden prompts for this session. Skip Jev with Enter. The launcher also accepts DEEPSEEK_API_KEY and TYPESAFE_API_KEY from its environment. Keep them out of source files and chat.
+
+Click Ask DeepSeek to send the editor text and up to four completed turns to deepseek-flash. Each request can incur charges. Speak answer locally uses the current speech worker. Allow web search opts into DeepSeek hosted search and HTTPS citation links. The optional Jev setting sends the current prompt separately to TypeSafe for a positive sentiment score that can change the speaking expression. Neither service can perform local actions. Clear chat discards conversation context. Stop discards late events but cannot retract a submitted request or its charges. Local recording never automatically sends a prompt.
 - If running an existing Jeff-compatible worker, `cargo run -p studio -- --voice` connects to 127.0.0.1 on VOICE_WORKER_PORT (default 8100). It uses that worker's own voice and logging settings. The helper uses VOICE_WORKER_TOKEN from the environment when configured. The text editor stays available if the worker fails.
 
 The Windows launcher expects Python 3.11, the existing Jeff-Bot/voice_worker virtual environment under the user profile (override JEFF_WORKER_DIR if moved), and cached models. The companion helper environment was created locally. To rebuild it run `python -m venv local/voice-env` followed by `local/voice-env/Scripts/python.exe -m pip install -r voice/requirements.txt`.
