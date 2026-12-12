@@ -42,6 +42,8 @@ def mood(text, cancel, report):
 
 
 def stream(response, cancel, report):
+    answer = ""
+    citations = []
     for line in response:
         if cancel.is_set():
             return
@@ -49,6 +51,25 @@ def stream(response, cancel, report):
             continue
         data = line[5:].strip()
         if data == b"[DONE]":
+            for citation in citations:
+                try:
+                    url = citation.get("url")
+                    if not isinstance(url, str) or not url.startswith("https://"):
+                        continue
+                    page = urlsplit(url)
+                    if not page.hostname or page.username is not None:
+                        continue
+                    start, end = citation.get("start_index"), citation.get("end_index")
+                    quote = ""
+                    if type(start) is int and type(end) is int and 0 <= start < end <= len(answer):
+                        quote = answer[start:end].strip()
+                    title = citation.get("title")
+                    if not isinstance(title, str) or title == url:
+                        title = ""
+                    report("source", json.dumps(dict(url=url, domain=page.hostname,
+                                                     title=title.strip(), quote=quote)))
+                except ValueError:
+                    continue
             return
         packet = json.loads(data)
         if "error" in packet:
@@ -56,11 +77,10 @@ def stream(response, cancel, report):
         for choice in packet.get("choices", []):
             delta = choice.get("delta", {})
             for item in delta.get("annotations") or []:
-                citation = item.get("url_citation", {})
-                url = citation.get("url", "")
-                if urlsplit(url).scheme == "https" and urlsplit(url).hostname:
-                    report("source", url)
+                if isinstance(item, dict) and isinstance(item.get("url_citation"), dict):
+                    citations.append(item["url_citation"])
             if delta.get("content"):
+                answer += delta["content"]
                 yield delta["content"]
             if choice.get("finish_reason") not in (None, "stop"):
                 raise ValueError("DeepSeek stopped before a complete answer.")

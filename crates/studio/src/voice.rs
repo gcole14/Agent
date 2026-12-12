@@ -24,10 +24,18 @@ enum State {
     Working,
     Playing,
 }
+#[derive(Deserialize, PartialEq)]
+struct Source {
+    url: String,
+    domain: String,
+    title: String,
+    quote: String,
+}
 #[derive(Default)]
 struct Session {
+    search_allowed: bool,
     answer: String,
-    sources: Vec<String>,
+    sources: Vec<Source>,
     notice: String,
     delighted: bool,
     id: u64,
@@ -62,8 +70,11 @@ impl Session {
                 return;
             }
             "source" => {
-                if r.text.starts_with("https://") && !self.sources.contains(&r.text) {
-                    self.sources.push(r.text);
+                if let Ok(source) = serde_json::from_str::<Source>(&r.text)
+                    && source.url.starts_with("https://")
+                    && !self.sources.contains(&source)
+                {
+                    self.sources.push(source);
                 }
                 return;
             }
@@ -233,6 +244,7 @@ impl Voice {
             .advance(State::Working, "Waiting for DeepSeek...");
         self.session.answer.clear();
         self.session.sources.clear();
+        self.session.search_allowed = self.chat.web;
         self.chat.pending = Some((self.session.id, text.into()));
         let _=self.send.send(serde_json::json!({"id":self.session.id,"op":"ask","text":text,"output":self.output,
         "history":self.chat.history,"aloud":self.chat.aloud,"web":self.chat.web,"jev":self.chat.jev}).to_string());
@@ -466,8 +478,38 @@ impl Voice {
             ui.separator();
             ui.label(&self.session.answer);
         }
-        for url in &self.session.sources {
-            ui.hyperlink(url);
+        if !self.session.answer.is_empty() && self.session.sources.is_empty() {
+            ui.small(if !self.session.search_allowed {
+                "Web search was off for this answer."
+            } else if self
+                .chat
+                .pending
+                .as_ref()
+                .is_some_and(|(id, _)| *id == self.session.id)
+                && busy
+            {
+                "Waiting for citations..."
+            } else {
+                "Search was allowed. No citations returned."
+            });
+        }
+        if !self.session.sources.is_empty() {
+            ui.separator();
+            ui.strong("Sources");
+            for source in &self.session.sources {
+                let title = if source.title.is_empty() {
+                    &source.domain
+                } else {
+                    &source.title
+                };
+                ui.hyperlink_to(title, &source.url);
+                if !source.title.is_empty() {
+                    ui.small(&source.domain);
+                }
+                if !source.quote.is_empty() {
+                    ui.small(format!("Cited answer text: {}", source.quote));
+                }
+            }
         }
     }
 }
@@ -545,6 +587,23 @@ mod tests {
         assert_eq!(k.edge(true, false), Some(true));
         assert_eq!(k.edge(false, true), None);
         assert_eq!(k.edge(true, true), Some(false));
+    }
+    #[test]
+    fn sources_require_current_session_and_safe_link() {
+        let mut s = Session::default();
+        s.advance(State::Working, "");
+        for (id, url) in [
+            (0, "https://old.example"),
+            (1, "file:///ignored"),
+            (1, "https://example.org"),
+            (1, "https://example.org"),
+        ] {
+            let mut r = reply(id, "source");
+            r.text=serde_json::json!({"url":url,"domain":"example.org","title":"Evidence","quote":"Blue"}).to_string();
+            s.apply(r);
+        }
+        assert_eq!(s.sources.len(), 1);
+        assert_eq!(s.sources[0].quote, "Blue");
     }
     #[test]
     fn input_levels_never_trigger_playback() {
