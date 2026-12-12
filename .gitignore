@@ -1,0 +1,8 @@
+/target/
+/captures/
+/local/
+.env
+*.db*
+*.wav
+__pycache__/
+.venv/
