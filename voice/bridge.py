@@ -61,7 +61,9 @@ def synthesize(text):
 
 def capture(cancel, release, report):
     import sounddevice as sd
-    rate = int(sd.query_devices(kind="input")["default_samplerate"])
+    device = sd.query_devices(kind="input")
+    rate = int(device["default_samplerate"])
+    peak = 0
     block = rate // 50
     pcm = bytearray()
     if cancel.is_set():
@@ -69,18 +71,25 @@ def capture(cancel, release, report):
     if release.is_set():
         raise ValueError("Press and hold F8 until the listening indicator appears.")
     with sd.RawInputStream(channels=1, samplerate=rate, dtype="int16", blocksize=block) as stream:
-        report("listening", "Listening. Release F8 to transcribe.")
-        for _ in range(15 * 50):
+        report("listening", f"Listening on {device['name']}")
+        for index in range(15 * 50):
             if cancel.is_set() or release.is_set():
                 break
             data, overflow = stream.read(block)
             if overflow:
                 raise ValueError("Input overflow. Try again.")
             pcm.extend(data)
+            samples = array.array("h", bytes(data))
+            rms = math.sqrt(sum(x*x for x in samples) / len(samples))
+            peak = max(peak, rms)
+            if index % 2 == 0:
+                report("input", "", min(1.0, math.log10(max(1, rms)) / 4))
     if cancel.is_set():
         return None
     if len(pcm) < rate * 0.25 * 2:
         raise ValueError("Hold F8 for at least a quarter second.")
+    if peak < 3:
+        raise ValueError("No microphone signal. Check the mic mute button and Windows input level.")
     return wav_bytes(pcm, rate)
 
 
@@ -145,8 +154,6 @@ def run(command, cancel, release):
             report("done", f"Speech: {health['status']} / Dictation: " +
                    ("ready" if health["stt_available"] else "unavailable"))
         elif op == "record":
-            if not json.loads(request("/health"))["stt_available"]:
-                raise ValueError("Dictation unavailable. Type instead.")
             audio = capture(cancel, release, report)
             if not audio or cancel.is_set():
                 return
@@ -165,10 +172,16 @@ def run(command, cancel, release):
     except ValueError as exc:
         report("error", str(exc)[:120])
     except Exception as exc:
-        report("error", f"Voice unavailable ({type(exc).__name__}). Check the local audio device.")
+        report("error", f"Audio device error: {str(exc)[:130]}" if type(exc).__name__ == "PortAudioError" else f"Voice unavailable ({type(exc).__name__}). Check the local audio device.")
 
 
 def main():
+    # Initialize PortAudio without opening a stream so the first press is responsive.
+    try:
+        import sounddevice as sd
+        sd.query_devices(kind="input")
+    except Exception:
+        pass
     cancel, release = threading.Event(), threading.Event()
     current = None
     worker = None

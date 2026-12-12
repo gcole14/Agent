@@ -1,8 +1,11 @@
 """Exercise both models using generated WAV only. No input or output devices."""
+import io
+import wave
+from unittest.mock import patch
 import json
 import time
 import threading
-from bridge import request, speak
+from bridge import capture, request, speak
 
 if __name__ == "__main__":
     health = json.loads(request("/health"))
@@ -18,6 +21,26 @@ if __name__ == "__main__":
           threading.Event(), lambda kind, msg: print(msg), player=consume)
     assert len(samples) == 2
     for audio in samples:
+        # Feed the actual capture loop synthetic mono samples at the desktop input rate.
+        with wave.open(io.BytesIO(audio)) as wav:
+            rate = wav.getframerate()
+            pcm = wav.readframes(wav.getnframes())
+        release = threading.Event()
+        with patch("sounddevice.query_devices", return_value={"name":"Synthetic","default_samplerate":44100}), patch("sounddevice.RawInputStream") as stream:
+            offset = 0
+            def read(block):
+                global offset
+                data = bytearray()
+                for i in range(offset, offset+block):
+                    start = (i*rate//44100)*2
+                    if start >= len(pcm):
+                        release.set()
+                        break
+                    data.extend(pcm[start:start+2])
+                offset += block
+                return bytes(data).ljust(block*2, bytes(1)), False
+            stream.return_value.__enter__.return_value.read.side_effect = read
+            audio = capture(threading.Event(),release,lambda *args:None)
         start = time.monotonic()
         response = json.loads(request("/stt", audio))
         print(round(1000*(time.monotonic()-start)), "ms", response["text"])

@@ -46,6 +46,10 @@ impl Session {
             return;
         }
         match r.kind.as_str() {
+            "input" if self.state == State::Listening => {
+                self.level = self.level * 0.35 + r.level.clamp(0., 1.) * 0.65;
+                return;
+            }
             "level" => {
                 self.state = State::Playing;
                 self.level = self.level * 0.55 + r.level.clamp(0., 1.) * 0.45;
@@ -160,6 +164,7 @@ impl Voice {
             self.send("record", "");
         } else {
             self.session.state = State::Working;
+            self.session.level = 0.;
             self.session.status = "Finishing recording...".into();
             self.send("release", "");
         }
@@ -177,7 +182,7 @@ impl Voice {
                 }
             }
         }
-        if self.session.state == State::Ready {
+        if !matches!(self.session.state, State::Opening | State::Listening) {
             self.held = false;
         }
     }
@@ -197,10 +202,21 @@ impl Voice {
             *text = t;
         }
         ui.heading("Local voice");
-        ui.label("Hold F8 to talk. Release to transcribe. Press F8 during playback to interrupt.");
+        ui.label("Hold F8 while speaking, or click Record and then Finish. Up to 15 seconds.");
         let busy = self.session.state != State::Ready;
         if self.held {
-            ui.colored_label(egui::Color32::DARK_RED, "Microphone requested / 15 s limit");
+            if ui.button("Finish and transcribe").clicked() {
+                self.press(false);
+            }
+        } else if ui.button("Record").clicked() {
+            self.press(true);
+        }
+        if self.session.state == State::Listening {
+            ui.add(
+                egui::ProgressBar::new(self.session.level)
+                    .text("Mic input")
+                    .fill(egui::Color32::from_rgb(40, 167, 113)),
+            );
         }
         if self.session.state == State::Playing {
             ui.label("Playing locally");
@@ -268,6 +284,19 @@ mod tests {
         assert!(reply.text.contains("Dictation: ready"));
         voice.session.apply(reply);
         assert_eq!(voice.session.state, State::Ready);
+    }
+    #[test]
+    fn input_levels_never_trigger_playback() {
+        let mut s = Session::default();
+        s.advance(State::Opening, "");
+        s.apply(reply(1, "listening"));
+        s.apply(reply(1, "input"));
+        assert_eq!(s.state, State::Listening);
+        assert!(s.level > 0.);
+        s.apply(reply(1, "working"));
+        s.apply(reply(1, "input"));
+        assert_eq!(s.state, State::Working);
+        assert_eq!(s.level, 0.);
     }
     #[test]
     fn stale_playback_and_transcripts_are_ignored() {
