@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "embed-resource",
  "gpui",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "companion-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "compression-codecs"
@@ -6292,7 +6292,7 @@ dependencies = [
 
 [[package]]
 name = "studio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "companion-core",
@@ -7220,7 +7220,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voice-settings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
