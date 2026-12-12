@@ -14,7 +14,7 @@ Start with [architecture](docs/ARCHITECTURE.md), [character direction](docs/CHAR
 
 ## Desktop launcher
 
-Open the Agent shortcut or double-click `target/release/agent.exe` for the native Windows GPUI launcher. The launcher follows FastDeck's layout in a dark palette: a sidebar with Assistant, Voice, Models and Updates pages, cards, a rose-to-orange accent taken from the icon and the bundled Allo Clean typeface (SIL OFL, crates/launcher/assets/fonts). `--page voice` opens a specific page. Build both programs with `cargo build --release -p studio -p agent`. The launcher opens Studio in a separate process. Voice sessions also use the existing local Python worker environments. Older shortcuts through Companion.pyw still work.
+Open the Agent shortcut or double-click `target/release/agent.exe` for the native Windows GPUI launcher. The launcher follows FastDeck's layout in a dark palette: a sidebar with Assistant, Voice, Models and Updates pages, cards, a rose-to-orange accent taken from the icon and Josh Puckett's Allo typeface (SIL OFL, assets/fonts, from github.com/joshpuckett/allo), which Studio and the voice window use too. `--page voice` opens a specific page. Build both programs with `cargo build --release -p studio -p agent`. The launcher opens Studio in a separate process. Voice sessions also use the existing local Python worker environments. Older shortcuts through Companion.pyw still work.
 
 Run `target\release\agent.exe --check` for a brief window check or `target\release\agent.exe --check-session` to load the local models, run the 40-frame Studio smoke test and exit without recording.
 

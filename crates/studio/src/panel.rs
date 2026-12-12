@@ -60,6 +60,41 @@ fn store(path: &Path, save: Option<Preset>) -> Result<Option<Preset>, String> {
     }
 }
 type Reply = Result<Option<Preset>, String>;
+
+/// Allo by Josh Puckett (SIL OFL 1.1, assets/fonts/OFL.txt), matching the launcher. egui's
+/// bundled fonts stay behind it for symbols and other scripts.
+fn install_fonts(ctx: &egui::Context) {
+    use egui::{FontData, FontFamily, TextStyle};
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, bytes) in [
+        (
+            "allo",
+            &include_bytes!("../../../assets/fonts/Allo-Regular.otf")[..],
+        ),
+        (
+            "allo-semibold",
+            &include_bytes!("../../../assets/fonts/Allo-SemiBold.otf")[..],
+        ),
+    ] {
+        fonts.font_data.insert(
+            name.into(),
+            std::sync::Arc::new(FontData::from_static(bytes)),
+        );
+    }
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    proportional.insert(0, "allo".into());
+    let mut semibold = vec!["allo-semibold".to_owned()];
+    semibold.extend(proportional.iter().skip(1).cloned());
+    fonts
+        .families
+        .insert(FontFamily::Name("semibold".into()), semibold);
+    ctx.set_fonts(fonts);
+    ctx.style_mut(|style| {
+        if let Some(heading) = style.text_styles.get_mut(&TextStyle::Heading) {
+            heading.family = FontFamily::Name("semibold".into());
+        }
+    });
+}
 pub struct Panel {
     pub assistant: crate::assistant::Assistant,
     pub state: egui_winit::State,
@@ -74,6 +109,7 @@ impl Panel {
     pub fn new(w: &Window) -> Self {
         let ctx = egui::Context::default();
         ctx.set_visuals(egui::Visuals::dark());
+        install_fonts(&ctx);
         Self {
             assistant: crate::assistant::Assistant::new(false, false),
             state: egui_winit::State::new(ctx, egui::ViewportId::ROOT, w, None, None, None),

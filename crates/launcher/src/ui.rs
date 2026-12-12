@@ -1,16 +1,15 @@
-//! FastDeck's interface language (sidebar navigation, cards, accent, Allo Clean type)
+//! FastDeck's interface language (sidebar navigation, cards, accent, Allo type)
 //! translated to a dark palette for GPUI.
 use gpui::{prelude::*, *};
 use gpui_component::Theme;
 use std::borrow::Cow;
 
-/// Allo Clean (SIL OFL, see assets/fonts/OFL.txt). DirectWrite lists the bundled files under
-/// these family names rather than the plain "Allo Clean" in their name tables.
-pub const FONT: &str = "Allo Clean Sharp";
-pub const FONT_SEMIBOLD: &str = "Allo Clean SemiBold Sharp";
+/// Allo by Josh Puckett (SIL OFL 1.1, assets/fonts/OFL.txt), shared with Studio.
+/// Headings use the SemiBold face through `FontWeight::SEMIBOLD`.
+pub const FONT: &str = "Allo";
 const FONTS: [&[u8]; 2] = [
-    include_bytes!("../assets/fonts/AlloClean-Regular.ttf"),
-    include_bytes!("../assets/fonts/AlloClean-SemiBold.ttf"),
+    include_bytes!("../../../assets/fonts/Allo-Regular.otf"),
+    include_bytes!("../../../assets/fonts/Allo-SemiBold.otf"),
 ];
 
 // FastDeck's token structure in a dark palette sampled from the Agent icon: a warm mauve cast for
@@ -44,7 +43,7 @@ pub const DANGER: u32 = 0xc4383e;
 pub fn install(cx: &mut App) {
     cx.text_system()
         .add_fonts(FONTS.iter().map(|f| Cow::Borrowed(*f)).collect())
-        .expect("load Allo Clean");
+        .expect("load Allo");
     let theme = Theme::global_mut(cx);
     theme.font_family = FONT.into();
     theme.font_size = px(14.);
@@ -166,7 +165,7 @@ pub fn icon(icon: Icon, size: f32, color: u32) -> Svg {
 
 pub fn semibold(text: impl Into<SharedString>, size: f32) -> Div {
     div()
-        .font_family(FONT_SEMIBOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_size(px(size))
         .text_color(rgb(TEXT_PRIMARY))
         .child(text.into())
@@ -262,7 +261,7 @@ pub fn primary_button(
         .rounded(px(9.))
         .bg(accent_gradient(ROSE, ORANGE))
         .text_color(rgb(ON_ACCENT))
-        .font_family(FONT_SEMIBOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .when_some(glyph, |b, glyph| b.child(icon(glyph, 15., ON_ACCENT)))
         .child(label);
     if disabled {
@@ -313,7 +312,7 @@ pub fn nav_item(id: &'static str, glyph: Icon, label: &'static str, active: bool
             div()
                 .flex_1()
                 .text_size(px(15.5))
-                .when(active, |d| d.font_family(FONT_SEMIBOLD))
+                .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .child(label),
         )
         .when(active, |b| b.bg(rgb(ACCENT_SOFT)))
@@ -338,7 +337,7 @@ pub fn segment(
         .text_color(rgb(if active { ACCENT_TEXT } else { TEXT_SECONDARY }))
         .child(label)
         .when(active, |b| {
-            b.bg(rgb(ACCENT_SOFT)).font_family(FONT_SEMIBOLD)
+            b.bg(rgb(ACCENT_SOFT)).font_weight(FontWeight::SEMIBOLD)
         })
         .when(!active && !disabled, |b| {
             b.cursor_pointer()

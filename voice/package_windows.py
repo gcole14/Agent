@@ -18,8 +18,8 @@ app = ["Setup.cmd", "target/release/agent.exe", "target/release/studio.exe"]
 app += ["voice/" + name for name in (
     "bridge.py", "chat.py", "host.py", "profiles.py", "worker.py", "previews.py",
     "requirements.txt", "cuda.lock", "models.lock")]
-# Allo Clean is embedded in agent.exe; the SIL OFL asks for its license to travel with it.
-LICENSES = {"licenses/AlloClean-OFL.txt": "crates/launcher/assets/fonts/OFL.txt"}
+# Allo is embedded in agent.exe and studio.exe; the SIL OFL asks for its license to travel with it.
+LICENSES = {"licenses/Allo-OFL.txt": "assets/fonts/OFL.txt"}
 VOICES = []
 for name in ("jarvis", "ultron", "cowboy"):
     VOICES += [f"local/voices/{name}.mp3", f"local/previews/{name}.wav"]
