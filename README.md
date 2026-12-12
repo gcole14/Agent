@@ -6,9 +6,11 @@ Start with [architecture](docs/ARCHITECTURE.md), [character direction](docs/CHAR
 
 ## Desktop launcher
 
-Double-click Companion.pyw from File Explorer on this PC or use the local Companion shortcut. The launcher uses the built studio executable, Python 3.11 and the existing local worker environment. It does not install software or start at login. On a new checkout, build with `cargo build --release -p studio` first.
+Open the local Companion shortcut or double-click `target/release/companion.exe` for the native Windows GPUI launcher. Build both programs with `cargo build --release -p studio -p companion`. The launcher opens Studio in a separate process. Voice sessions also use the existing local Python worker environments. Older shortcuts through Companion.pyw still work.
 
-Choose a profile, local clip preference, shortcut and tap mode. Save stores only the non-secret preferences. Play saved sample uses a previously generated WAV through Windows default output. Studio opens the renderer alone. Launch assistant starts both local models and the voice window. The masked DeepSeek and Jev fields are optional and apply to the launched process only. Close the voice window to release the models. The startup log is local/session.log.
+Run `target\release\companion.exe --check` for a brief window check or `target\release\companion.exe --check-session` to load the local models, run the 40-frame Studio smoke test and exit without recording.
+
+Choose a profile, local clip preference, shortcut and tap mode. Save stores only the non-secret preferences. Play sample uses a previously generated WAV through Windows default output. Studio opens the renderer alone. Launch assistant starts both local models and the voice window. The masked DeepSeek and Jev fields are optional and apply to the launched process only. Close the voice window to release the models. The startup log is local/session.log.
 
 Tab hides or restores the controls on the pure black canvas. F11 toggles fullscreen. Starting a recording restores the panel. To regenerate the private WAV samples from the reference clips on this PC, run the Jeff worker virtual environment's Python executable with `-B voice/worker.py --previews`. These files live under local/previews and stay out of version control.
 
